@@ -9,6 +9,28 @@ def test_chat_endpoint_and_interrupt_resume() -> None:
     client = TestClient(create_app(container))
     assert client.get("/health").json() == {"status": "ok"}
 
+    policy_response = client.post(
+        "/chat",
+        json={"thread_id": "api-policy-test", "message": "What is the medical leave policy?"},
+    )
+    assert policy_response.status_code == 200
+    assert "ml_pl.md" in policy_response.json()["citations"]
+
+    follow_up = client.post(
+        "/chat",
+        json={"thread_id": "api-policy-test", "message": "Hello"},
+    )
+    assert follow_up.status_code == 200
+    assert follow_up.json()["citations"] == []
+    history = client.app.state.graph.get_state(
+        {"configurable": {"thread_id": "api-policy-test"}}
+    ).values["conversation"]
+    assert len(history) == 4
+    router_prompt = next(
+        prompt for role, prompt in reversed(container.llm.calls) if role == "router"
+    )
+    assert "What is the medical leave policy?" in router_prompt
+
     response = client.post(
         "/chat",
         json={"thread_id": "api-profile-test", "message": "update phone to +1-555-0155"},

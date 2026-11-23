@@ -40,6 +40,17 @@ def test_out_of_scope_request_is_refused() -> None:
     assert "supported HR topics" in result["response"]
 
 
+def test_unknown_router_result_is_routed_to_out_of_scope() -> None:
+    container = make_container({"router": "unregistered_feature"})
+    graph = build_main_graph(container)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "What is the medical leave policy?"},
+        {"configurable": {"thread_id": "unknown-intent-test"}},
+    )
+    assert result["intent"] == "out_of_scope"
+    assert "supported HR topics" in result["response"]
+
+
 def test_profile_update_requires_confirmation_before_write() -> None:
     container = make_container()
     graph = build_main_graph(container)
@@ -69,6 +80,59 @@ def test_low_confidence_policy_refuses_without_answer_or_verifier_call() -> None
     )
     assert result["intent"] == "policy_qa"
     assert [role for role, _ in container.llm.calls] == ["router"]
+
+
+def test_policy_answer_without_exact_citation_is_refused() -> None:
+    container = make_container(
+        {"answer": "The policy provides leave. See ml_pl.md.", "verifier": "supported"}
+    )
+    graph = build_main_graph(container)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "What is the medical leave policy?"},
+        {"configurable": {"thread_id": "missing-citation-test"}},
+    )
+    assert result["citations"] == []
+    assert "supported HR topics" in result["response"]
+    assert [role for role, _ in container.llm.calls] == ["router", "answer", "verifier"]
+
+
+def test_policy_answer_rejected_by_verifier_is_refused() -> None:
+    container = make_container(
+        {"answer": "The policy provides leave. [ml_pl.md]", "verifier": "unsupported"}
+    )
+    graph = build_main_graph(container)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "What is the medical leave policy?"},
+        {"configurable": {"thread_id": "unsupported-answer-test"}},
+    )
+    assert result["citations"] == []
+    assert "supported HR topics" in result["response"]
+
+
+def test_policy_follow_up_uses_conversation_context() -> None:
+    container = make_container()
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "policy-follow-up-test"}}
+    graph.invoke(
+        {"employee_id": "E1001", "message": "What is the medical leave policy?"},
+        config,
+    )
+    follow_up = graph.invoke({"message": "Tell me more."}, config)
+    assert follow_up["intent"] == "policy_qa"
+    assert follow_up["citations"]
+
+
+def test_policy_answer_with_unrecognized_verdict_is_refused() -> None:
+    container = make_container(
+        {"answer": "The policy provides leave. [ml_pl.md]", "verifier": "probably"}
+    )
+    graph = build_main_graph(container)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "What is the medical leave policy?"},
+        {"configurable": {"thread_id": "invalid-verdict-test"}},
+    )
+    assert result["citations"] == []
+    assert "supported HR topics" in result["response"]
 
 
 def test_all_six_feature_plugins_run_with_mock_data() -> None:

@@ -1,4 +1,5 @@
 environment: local
+conversation_history_limit: 8
 adapters:
   employee_repo: mock
   leave_repo: mock

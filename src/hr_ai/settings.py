@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     logging: dict[str, str | bool | list[str]] = Field(default_factory=dict)
     database: dict[str, str] = Field(default_factory=dict)
     payroll: dict[str, str] = Field(default_factory=dict)
+    conversation_history_limit: int = Field(default=8, ge=0)
     config_dir: str = "config"
 
     @classmethod

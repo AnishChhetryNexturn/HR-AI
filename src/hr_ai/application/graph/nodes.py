@@ -7,9 +7,16 @@ from hr_ai.application.runtime import RuntimeServices
 
 
 def load_employee_context(state: GraphState, services: RuntimeServices) -> dict[str, Any]:
-    """Load employee context using identity supplied by verified authentication."""
+    """Load verified employee context and clear per-turn outputs without clearing history."""
     employee = services.employee_repo.get_employee(state["employee_id"])
-    return {"employee": employee}
+    return {
+        "employee": employee,
+        "intent": "",
+        "response": "",
+        "citations": [],
+        "grounding_passed": False,
+        "pending_changes": {},
+    }
 
 
 def grounding_guardrail(state: GraphState) -> dict[str, bool | str]:
@@ -49,12 +56,13 @@ def build_main_graph(services: RuntimeServices) -> Any:
     path, package = feature_package_path()
     registry.discover(path, package, services)
     routes = registry.enabled_graphs(services.settings.features)
+    allowed_intents = {*routes, "out_of_scope"}
 
     from langgraph.graph import END, START, StateGraph
 
     graph = StateGraph(GraphState)
     graph.add_node("load_employee_context", lambda state: load_employee_context(state, services))
-    graph.add_node("intent_router", lambda state: route_intent(state, services))
+    graph.add_node("intent_router", lambda state: route_intent(state, services, allowed_intents))
     for _intent, (node_name, subgraph) in routes.items():
         graph.add_node(node_name, subgraph)
     graph.add_node("out_of_scope", lambda state: out_of_scope(state, services))

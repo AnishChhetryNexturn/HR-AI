@@ -106,6 +106,40 @@ After teammates merge work, update a local `main` with `git switch main` and
 `git pull origin main`, then create another feature branch. Avoid committing
 directly to `main` for routine changes.
 
+## Team work split and integration contract
+
+To keep graph and API work independent:
+
+| Owner | Primary files |
+| --- | --- |
+| LangGraph owner | `src/hr_ai/application/graph/`, `src/hr_ai/application/registry.py`, `src/hr_ai/application/features/`, `src/hr_ai/application/guardrails/`, and `tests/graph/` graph cases plus `tests/evals/` |
+| API owner | `src/hr_ai/interfaces/api/` and `tests/graph/test_api.py` |
+| Coordinate before changing | `src/hr_ai/application/graph/state.py`, `src/hr_ai/application/runtime.py`, `src/hr_ai/container.py`, and domain ports |
+
+The API authenticates the request and supplies the trusted employee identity to
+the graph; the HTTP body must not choose an `employee_id`. A normal API turn has
+`thread_id` and `message`; a resumed turn has the same `thread_id` and a
+`resume_payload`. The graph invocation contract is:
+
+```python
+graph.invoke(
+    {"employee_id": authenticated_employee_id, "message": message},
+    {"configurable": {"thread_id": thread_id}},
+)
+```
+
+The graph state is defined in
+`src/hr_ai/application/graph/state.py`. The API returns the graph's `intent`,
+`response`, and optional `citations`. Profile changes pause with an interrupt;
+the API reads pending interrupt values from `graph.get_state(config).tasks`,
+returns them to the client for confirmation, then resumes the same `thread_id`
+using `Command(resume=resume_payload)`. The graph validates the change, writes
+only after confirmation, and records the audit event. Keep this contract stable;
+discuss any state or response shape change with both owners before merging.
+The checkpoint retains prior turns; each new turn clears transient response and
+citation fields, while the router receives the most recent
+`conversation_history_limit` messages for follow-up routing.
+
 ## Quickstart
 
 Requires Python 3.11 or newer.
@@ -180,6 +214,6 @@ tool argument, and add feature unit, graph, and evaluation tests.
 
 The Zoho People and PostgreSQL auditor/checkpointer/retriever implementations
 are explicit scaffolding stubs. The local default does not connect to them.
-Policy answers are generated only after retrieval exceeds the configured score,
-are checked for citations, then sent to the verifier. On low retrieval
-confidence the policy flow refuses without an answer or verifier LLM call.
+Policy QA runs as a dedicated subgraph: retrieve, relevance gate, constrained
+generation, verifier, exact source-citation check, then answer or refusal.
+Low-confidence retrieval refuses before answer generation or verifier calls.

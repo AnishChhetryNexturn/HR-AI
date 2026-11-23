@@ -17,6 +17,7 @@ class ChatResponse(BaseModel):
     thread_id: str
     intent: str | None = None
     response: str | None = None
+    citations: list[str] = Field(default_factory=list)
     interrupts: list[Any] = Field(default_factory=list)
 
 

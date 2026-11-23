@@ -32,7 +32,7 @@ def chat(
         if not body.message:
             raise HTTPException(status_code=422, detail="A message is required to start a turn")
         result = graph.invoke(
-            {"employee_id": employee_id, "message": body.message, "conversation": []},
+            {"employee_id": employee_id, "message": body.message},
             config,
         )
     snapshot = graph.get_state(config)
@@ -41,5 +41,6 @@ def chat(
         thread_id=body.thread_id,
         intent=result.get("intent"),
         response=result.get("response"),
+        citations=result.get("citations", []),
         interrupts=interrupts,
     )
