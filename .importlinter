@@ -1,0 +1,23 @@
+[importlinter]
+root_package = hr_ai
+src_root = src
+include_external_packages = True
+
+[importlinter:contract:domain-isolation]
+name = Domain has no framework or vendor dependencies
+type = forbidden
+source_modules =
+    hr_ai.domain
+forbidden_modules =
+    fastapi
+    langchain
+    langgraph
+    psycopg
+
+[importlinter:contract:application-isolation]
+name = Application does not depend on infrastructure
+type = forbidden
+source_modules =
+    hr_ai.application
+forbidden_modules =
+    hr_ai.infrastructure

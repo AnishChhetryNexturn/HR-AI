@@ -1,0 +1,8 @@
+{
+  "employee_id": "E1001",
+  "period_start": "2026-10-01",
+  "period_end": "2026-10-31",
+  "scheduled_days": 22,
+  "present_days": 21,
+  "unpaid_days": 1
+}

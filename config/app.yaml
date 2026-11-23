@@ -1,0 +1,45 @@
+environment: local
+adapters:
+  employee_repo: mock
+  leave_repo: mock
+  attendance_repo: mock
+  payroll_repo: mock
+  policy_retriever: in_memory
+  llm_provider: fake
+  auditor: memory
+  org_graph: mock
+  auth: mock
+  checkpointer: memory
+auth:
+  mock_employee_id: E1001
+models:
+  router:
+    provider: fake
+    name: ${HR_AI_ROUTER_MODEL:-local-router}
+  answer:
+    provider: fake
+    name: ${HR_AI_ANSWER_MODEL:-local-answer}
+  verifier:
+    provider: fake
+    name: ${HR_AI_VERIFIER_MODEL:-local-verifier}
+retrieval:
+  minimum_score: 0.2
+  result_limit: 4
+features:
+  welcome: true
+  leave_eligibility: true
+  leave_data: true
+  lop_analysis: true
+  profile_update: true
+  policy_qa: true
+  out_of_scope: true
+logging:
+  level: INFO
+  mask_pii: true
+  pii_patterns:
+    - \b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b
+    - \b(?:\+?\d[\d ()-]{7,}\d)\b
+database:
+  url: ${HR_AI_DATABASE_URL:-postgresql://hr_ai:hr_ai@localhost:5432/hr_ai}
+payroll:
+  default_period: "2026-10"

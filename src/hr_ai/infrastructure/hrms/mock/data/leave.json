@@ -1,0 +1,16 @@
+{
+  "balances": [
+    {"employee_id": "E1001", "leave_type": "medical", "available_days": 8, "used_days": 2},
+    {"employee_id": "E1001", "leave_type": "personal", "available_days": 5, "used_days": 1},
+    {"employee_id": "E1001", "leave_type": "annual", "available_days": 12, "used_days": 6}
+  ],
+  "requests": [
+    {
+      "employee_id": "E1001",
+      "leave_type": "annual",
+      "start_date": "2026-12-10",
+      "end_date": "2026-12-11",
+      "requested_days": 2
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+version: "1"
+leave_categories:
+  medical:
+    entitlement_days: 10
+    allow_carryover: false
+    requires_documentation_after_days: 3
+  personal:
+    entitlement_days: 6
+    allow_carryover: false
+    requires_documentation_after_days: null
+  annual:
+    entitlement_days: 18
+    allow_carryover: true
+    requires_documentation_after_days: null

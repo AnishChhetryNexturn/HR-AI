@@ -1,0 +1,76 @@
+from typing import Any
+
+from hr_ai.application.graph.router import route_intent
+from hr_ai.application.graph.state import GraphState
+from hr_ai.application.registry import FeatureRegistry, feature_package_path
+from hr_ai.application.runtime import RuntimeServices
+
+
+def load_employee_context(state: GraphState, services: RuntimeServices) -> dict[str, Any]:
+    """Load employee context using identity supplied by verified authentication."""
+    employee = services.employee_repo.get_employee(state["employee_id"])
+    return {"employee": employee}
+
+
+def grounding_guardrail(state: GraphState) -> dict[str, bool | str]:
+    """Ensure every feature returned a non-empty answer."""
+    response = state.get("response", "").strip()
+    if not response:
+        return {"grounding_passed": False, "response": "I could not complete that request."}
+    return {"grounding_passed": True}
+
+
+def response_formatter(state: GraphState) -> dict[str, list[dict[str, str]]]:
+    """Append the assistant response to persisted conversation history."""
+    conversation = list(state.get("conversation", []))
+    conversation.extend(
+        [
+            {"role": "user", "content": state.get("message", "")},
+            {"role": "assistant", "content": state.get("response", "")},
+        ]
+    )
+    return {"conversation": conversation}
+
+
+def out_of_scope(state: GraphState, services: RuntimeServices) -> dict[str, str]:
+    """Return the configured refusal template for unsupported requests."""
+    text = (services.config_dir / "prompts" / "refusal.md").read_text(encoding="utf-8")
+    return {"response": text.strip()}
+
+
+def route_to_feature(state: GraphState, routes: dict[str, tuple[str, Any]]) -> str:
+    """Select an enabled plugin by its declared intent."""
+    return routes.get(state.get("intent", ""), ("out_of_scope", None))[0]
+
+
+def build_main_graph(services: RuntimeServices) -> Any:
+    """Discover plugins and compile the complete HR conversation graph."""
+    registry = FeatureRegistry()
+    path, package = feature_package_path()
+    registry.discover(path, package, services)
+    routes = registry.enabled_graphs(services.settings.features)
+
+    from langgraph.graph import END, START, StateGraph
+
+    graph = StateGraph(GraphState)
+    graph.add_node("load_employee_context", lambda state: load_employee_context(state, services))
+    graph.add_node("intent_router", lambda state: route_intent(state, services))
+    for _intent, (node_name, subgraph) in routes.items():
+        graph.add_node(node_name, subgraph)
+    graph.add_node("out_of_scope", lambda state: out_of_scope(state, services))
+    graph.add_node("grounding_guardrail", grounding_guardrail)
+    graph.add_node("response_formatter", response_formatter)
+    graph.add_edge(START, "load_employee_context")
+    graph.add_edge("load_employee_context", "intent_router")
+    route_map = {intent: node_name for intent, (node_name, _) in routes.items()}
+    route_map["out_of_scope"] = "out_of_scope"
+    graph.add_conditional_edges(
+        "intent_router",
+        lambda state: route_to_feature(state, routes),
+        {node_name: node_name for node_name in route_map.values()},
+    )
+    for node_name in set(route_map.values()):
+        graph.add_edge(node_name, "grounding_guardrail")
+    graph.add_edge("grounding_guardrail", "response_formatter")
+    graph.add_edge("response_formatter", END)
+    return graph.compile(checkpointer=services.checkpointer)

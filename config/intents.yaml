@@ -1,0 +1,44 @@
+ignore_terms:
+  - a
+  - am
+  - and
+  - can
+  - for
+  - how
+  - i
+  - is
+  - me
+  - my
+  - of
+  - the
+  - to
+  - what
+intents:
+  welcome:
+    examples:
+      - hello
+      - hi
+      - good morning
+  leave_eligibility:
+    examples:
+      - am I eligible for leave
+      - check my leave balance for a request
+  leave_data:
+    examples:
+      - show my leave balance
+      - list my leave requests
+  lop_analysis:
+    examples:
+      - explain my loss of pay
+      - calculate unpaid days
+  profile_update:
+    examples:
+      - update my phone number
+      - change my address
+  policy_qa:
+    examples:
+      - what is the leave policy
+      - explain medical leave
+  out_of_scope:
+    examples:
+      - unrelated question

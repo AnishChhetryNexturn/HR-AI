@@ -1,0 +1,24 @@
+[
+  {
+    "employee_id": "E1001",
+    "name": "Alex Morgan",
+    "email": "alex.morgan@example.test",
+    "department": "People Operations",
+    "job_title": "People Partner",
+    "manager_id": "E1002",
+    "attributes": {
+      "phone": "+1-555-0101",
+      "address": "100 Main Street",
+      "emergency_contact": "Jordan Morgan"
+    }
+  },
+  {
+    "employee_id": "E1002",
+    "name": "Taylor Lee",
+    "email": "taylor.lee@example.test",
+    "department": "People Operations",
+    "job_title": "People Manager",
+    "manager_id": null,
+    "attributes": {}
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "employee_id": "E1001",
+  "period": "2026-10",
+  "currency": "USD",
+  "gross_pay": 5000,
+  "deductions": 750,
+  "net_pay": 4250
+}

@@ -1,0 +1,7 @@
+editable_fields:
+  phone:
+    max_length: 32
+  address:
+    max_length: 240
+  emergency_contact:
+    max_length: 120
