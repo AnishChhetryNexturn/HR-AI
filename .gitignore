@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+zoho_tokens.json
+
+.venv/
+__pycache__/
+
+.pytest_cache/
+.coverage
+htmlcov/
+
+.vscode/
+.idea/
