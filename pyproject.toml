@@ -11,19 +11,20 @@ requires-python = ">=3.11"
 dependencies = [
     "dependency-injector==4.48.1",
     "fastapi==0.115.12",
+    "httpx==0.28.1",
     "langchain-core==0.3.51",
     "langgraph==0.3.31",
     "pgvector==0.4.0",
     "psycopg[binary]==3.3.6",
     "pydantic==2.11.3",
     "pydantic-settings==2.8.1",
+    "python-dotenv==1.1.0",
     "pyyaml==6.0.2",
     "uvicorn[standard]==0.34.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "httpx==0.28.1",
     "import-linter==2.1",
     "mypy==1.15.0",
     "pre-commit==4.2.0",

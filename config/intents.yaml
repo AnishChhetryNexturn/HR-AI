@@ -31,9 +31,23 @@ intents:
     examples:
       - explain my loss of pay
       - calculate unpaid days
+    direct_examples:
+      - explain my lop
+      - explain my loss of pay
+      - calculate unpaid days
+    unavailable_response: "LOP estimates are unavailable in this demo because Zoho Payroll and payslip data are not connected. Please ask HR for an official calculation."
   profile_update:
     examples:
       - update my phone number
+      - change my address
+    direct_examples:
+      - update phone
+      - change phone
+      - update my phone
+      - update my phone number
+      - change my phone
+      - change my phone number
+      - update my address
       - change my address
   policy_qa:
     examples:

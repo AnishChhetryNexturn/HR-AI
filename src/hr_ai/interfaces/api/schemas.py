@@ -25,3 +25,11 @@ class HealthResponse(BaseModel):
     """Service liveness response."""
 
     status: str
+
+
+class AuthStatusResponse(BaseModel):
+    """Whether external sign-in is required and whether this request is signed in."""
+
+    login_required: bool
+    authenticated: bool
+    payroll_enabled: bool = True

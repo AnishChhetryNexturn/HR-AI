@@ -158,3 +158,65 @@ def test_all_six_feature_plugins_run_with_mock_data() -> None:
             result = graph.invoke(Command(resume=True), config)
         assert result["intent"] == expected_intent
         assert result["response"].strip()
+
+
+def test_leave_data_response_is_readable_and_does_not_expose_json() -> None:
+    container = make_container()
+    graph = build_main_graph(container)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "Show my leave balance"},
+        {"configurable": {"thread_id": "readable-leave-balance"}},
+    )
+
+    response = result["response"]
+    assert result["intent"] == "leave_data"
+    assert "Your leave balances:" in response
+    assert "Medical: 8 days available (2 days used)" in response
+    assert "Personal: 5 days available (1 day used)" in response
+    assert "Annual: 12 days available (6 days used)" in response
+    assert "Annual: 2 days requested, Dec 10, 2026 to Dec 11, 2026" in response
+    assert '"balances"' not in response
+
+
+def test_direct_profile_update_example_routes_without_llm() -> None:
+    container = make_container()
+    graph = build_main_graph(container)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "update my phone number"},
+        {"configurable": {"thread_id": "direct-profile-update"}},
+    )
+
+    assert result["intent"] == "profile_update"
+    assert result["response"] == "Please specify an editable profile field and its new value."
+    assert not result.get("interrupts")
+    assert container.llm.calls == []
+
+
+def test_phone_update_phrase_pauses_for_confirmation_before_writing() -> None:
+    container = make_container()
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "direct-phone-update"}}
+    graph.invoke(
+        {"employee_id": "E1001", "message": "update phone to +1-555-0188"},
+        config,
+    )
+
+    snapshot = graph.get_state(config)
+    assert snapshot.values["intent"] == "profile_update"
+    assert snapshot.tasks[0].interrupts[0].value["changes"] == {"phone": "+1-555-0188"}
+    assert container.employee_repo.get_employee("E1001").attributes["phone"] == "+1-555-0101"
+    assert container.llm.calls == []
+
+
+def test_disabled_lop_request_explains_missing_payroll_integration() -> None:
+    container = make_container()
+    container.settings.features["lop_analysis"] = False
+    graph = build_main_graph(container)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "Explain my LOP for this month"},
+        {"configurable": {"thread_id": "disabled-lop"}},
+    )
+
+    assert result["intent"] == "out_of_scope"
+    assert "Zoho Payroll and payslip data are not connected" in result["response"]
+    assert container.llm.calls == []

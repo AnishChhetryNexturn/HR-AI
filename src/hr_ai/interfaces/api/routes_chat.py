@@ -19,7 +19,7 @@ def chat(
 ) -> ChatResponse:
     """Run or resume a graph invocation for the authenticated employee."""
     container = get_container(request)
-    employee_id = authenticate_employee(container, credentials)
+    employee_id = authenticate_employee(container, credentials, request)
     graph = request.app.state.graph
     config = {"configurable": {"thread_id": body.thread_id}}
     snapshot = graph.get_state(config)

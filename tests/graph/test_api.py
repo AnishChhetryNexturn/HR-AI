@@ -1,7 +1,10 @@
 from fastapi.testclient import TestClient
 
 from hr_ai.container import build_container
+from hr_ai.domain.errors import IntegrationError
+from hr_ai.infrastructure.auth.mock_oauth_login import MockOAuthLogin
 from hr_ai.interfaces.api.main import create_app
+from hr_ai.settings import Settings
 
 
 def test_chat_endpoint_and_interrupt_resume() -> None:
@@ -59,3 +62,112 @@ def test_chat_refuses_to_resume_another_employees_thread() -> None:
         json={"thread_id": "owned-thread", "resume_payload": True},
     )
     assert response.status_code == 403
+
+
+def test_zoho_auth_disables_mock_payroll_and_lop_features() -> None:
+    settings = Settings.from_yaml()
+    settings.adapters["auth"] = "zoho_accounts"
+    settings.zoho["client_id"] = "test-client"
+    settings.zoho["client_secret"] = "test-secret"
+    container = build_container(settings)
+
+    assert container.settings.features["payroll"] is False
+    assert container.settings.features["lop_analysis"] is False
+
+
+def test_browser_oauth_routes_validate_state_and_manage_http_only_cookies() -> None:
+    container = build_container()
+    container.oauth_login = MockOAuthLogin()
+    client = TestClient(create_app(container))
+
+    login = client.get("/auth/login", follow_redirects=False)
+    assert login.status_code == 303
+    state = client.cookies["hr_ai_oauth_state"]
+    assert "httponly" in login.headers["set-cookie"].lower()
+
+    invalid_callback = client.get(
+        "/auth/callback",
+        params={"code": "grant-code", "state": "not-the-cookie-state"},
+        follow_redirects=False,
+    )
+    assert invalid_callback.status_code == 400
+
+    callback = client.get(
+        "/auth/callback",
+        params={"code": "grant-code", "state": state},
+        follow_redirects=False,
+    )
+    assert callback.status_code == 303
+    assert callback.headers["location"] == "/"
+    assert "hr_ai_session=" in callback.headers["set-cookie"]
+    assert "httponly" in callback.headers["set-cookie"].lower()
+
+    logout = client.post("/auth/logout")
+    assert logout.status_code == 204
+    assert "hr_ai_session=" in logout.headers["set-cookie"]
+
+
+def test_external_service_failures_return_safe_diagnostics() -> None:
+    container = build_container()
+    client = TestClient(create_app(container))
+
+    class FailingGraph:
+        def get_state(self, _config: dict[str, object]) -> object:
+            return type("Snapshot", (), {"values": {}})()
+
+        def invoke(self, *_args: object, **_kwargs: object) -> object:
+            raise IntegrationError(
+                "Zoho People API returned HTTP 403 for GET /people/api/v3/leave-tracker/leaves"
+            )
+
+    client.app.state.graph = FailingGraph()
+    response = client.post("/chat", json={"thread_id": "integration-error", "message": "hello"})
+
+    assert response.status_code == 502
+    assert response.json() == {
+        "detail": ("Zoho People API returned HTTP 403 for GET /people/api/v3/leave-tracker/leaves")
+    }
+
+
+def test_demo_hr_read_apis() -> None:
+    container = build_container()
+    client = TestClient(create_app(container))
+
+    webapp = client.get("/")
+    assert webapp.status_code == 200
+    assert "People Desk" in webapp.text
+    assert client.get("/ready").json() == {"status": "ready"}
+
+    profile = client.get("/me")
+    assert profile.status_code == 200
+    assert profile.json()["employee_id"] == "E1001"
+    assert client.get("/auth/status").json() == {
+        "login_required": False,
+        "authenticated": True,
+        "payroll_enabled": True,
+    }
+    assert client.get("/profile").json()["name"] == "Alex Morgan"
+
+    balances = client.get("/leave/balances")
+    assert balances.status_code == 200
+    assert {item["leave_type"] for item in balances.json()} == {
+        "medical",
+        "personal",
+        "annual",
+    }
+    assert client.get("/leave/balance/medical").json()["available_days"] == 8
+    assert client.get("/leave/requests").json()[0]["leave_type"] == "annual"
+
+    attendance = client.get("/attendance")
+    assert attendance.status_code == 200
+    assert attendance.json()["present_days"] == 21
+
+    payslip = client.get("/payslip/2026-10")
+    assert payslip.status_code == 200
+    assert payslip.json()["net_pay"] == 4250
+    assert client.get("/payslip").json()["period"] == "2026-10"
+    assert client.get("/payroll/2026-09").status_code == 404
+
+    container.settings.features["payroll"] = False
+    assert client.get("/auth/status").json()["payroll_enabled"] is False
+    assert client.get("/payslip").status_code == 404

@@ -13,10 +13,19 @@ def get_container(request: Request) -> RuntimeContainer:
 
 
 def authenticate_employee(
-    container: RuntimeServices, credentials: HTTPAuthorizationCredentials | None
+    container: RuntimeServices,
+    credentials: HTTPAuthorizationCredentials | None,
+    request: Request | None = None,
 ) -> str:
     """Resolve employee identity only through the configured authenticator."""
+    credential = (
+        credentials.credentials
+        if credentials
+        else request.cookies.get("hr_ai_session")
+        if request
+        else None
+    )
     try:
-        return container.auth.authenticate(credentials.credentials if credentials else None)
+        return container.auth.authenticate(credential)
     except PermissionError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc

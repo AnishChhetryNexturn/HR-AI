@@ -9,6 +9,7 @@ from hr_ai.domain.ports.auth import Authenticator
 from hr_ai.domain.ports.employee_repo import EmployeeRepository
 from hr_ai.domain.ports.leave_repo import LeaveRepository
 from hr_ai.domain.ports.llm_provider import LLMProvider
+from hr_ai.domain.ports.oauth_login import OAuthLogin
 from hr_ai.domain.ports.org_graph import OrganizationGraph
 from hr_ai.domain.ports.payroll_repo import PayrollRepository
 from hr_ai.domain.ports.policy_retriever import PolicyRetriever
@@ -30,6 +31,7 @@ class RuntimeServices(Protocol):
     auditor: Auditor
     org_graph: OrganizationGraph
     auth: Authenticator
+    oauth_login: OAuthLogin | None
     leave_rules: LeaveRules
     field_policy: FieldPolicy
     retrieval_rules: RetrievalRules

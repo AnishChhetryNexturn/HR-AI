@@ -10,6 +10,7 @@ from hr_ai.domain.ports.auth import Authenticator
 from hr_ai.domain.ports.employee_repo import EmployeeRepository
 from hr_ai.domain.ports.leave_repo import LeaveRepository
 from hr_ai.domain.ports.llm_provider import LLMProvider
+from hr_ai.domain.ports.oauth_login import OAuthLogin
 from hr_ai.domain.ports.org_graph import OrganizationGraph
 from hr_ai.domain.ports.payroll_repo import PayrollRepository
 from hr_ai.domain.ports.policy_retriever import PolicyRetriever
@@ -96,6 +97,17 @@ class AuthenticatorContract:
     @staticmethod
     def verify(authenticator: Authenticator) -> None:
         assert authenticator.authenticate(None) == "E1001"
+
+
+class OAuthLoginContract:
+    """Assertions every interactive OAuth login adapter must satisfy."""
+
+    @staticmethod
+    def verify(oauth_login: OAuthLogin) -> None:
+        _, state = oauth_login.begin_login()
+        session_id = oauth_login.complete_login("contract-code", state)
+        assert session_id
+        oauth_login.logout(session_id)
 
 
 class OrganizationGraphContract:

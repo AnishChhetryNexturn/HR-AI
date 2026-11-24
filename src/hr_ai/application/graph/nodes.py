@@ -41,6 +41,9 @@ def response_formatter(state: GraphState) -> dict[str, list[dict[str, str]]]:
 
 def out_of_scope(state: GraphState, services: RuntimeServices) -> dict[str, str]:
     """Return the configured refusal template for unsupported requests."""
+    response = state.get("response", "").strip()
+    if response:
+        return {"response": response}
     text = (services.config_dir / "prompts" / "refusal.md").read_text(encoding="utf-8")
     return {"response": text.strip()}
 

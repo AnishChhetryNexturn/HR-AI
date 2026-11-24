@@ -13,16 +13,56 @@ adapters:
   checkpointer: memory
 auth:
   mock_employee_id: E1001
+  jwt_secret: ${HR_AI_JWT_SECRET:-}
 models:
   router:
-    provider: fake
-    name: ${HR_AI_ROUTER_MODEL:-local-router}
+    provider: ollama
+    name: ${HR_AI_ROUTER_MODEL:-gemma3:1b}
   answer:
-    provider: fake
-    name: ${HR_AI_ANSWER_MODEL:-local-answer}
+    provider: ollama
+    name: ${HR_AI_ANSWER_MODEL:-gemma3:1b}
   verifier:
-    provider: fake
-    name: ${HR_AI_VERIFIER_MODEL:-local-verifier}
+    provider: ollama
+    name: ${HR_AI_VERIFIER_MODEL:-gemma3:1b}
+llm:
+  ollama_base_url: ${HR_AI_OLLAMA_BASE_URL:-http://localhost:11434}
+zoho:
+  accounts_url: ${HR_AI_ZOHO_ACCOUNTS_URL:-https://accounts.zoho.in}
+  people_url: ${HR_AI_ZOHO_PEOPLE_URL:-https://people.zoho.in}
+  redirect_uri: ${HR_AI_ZOHO_REDIRECT_URI:-http://localhost:8000/auth/callback}
+  client_id: ${HR_AI_ZOHO_CLIENT_ID:-}
+  client_secret: ${HR_AI_ZOHO_CLIENT_SECRET:-}
+  oauth_state_ttl_seconds: 300
+  session_ttl_seconds: 28800
+  scopes: ${HR_AI_ZOHO_SCOPES:-AaaServer.profile.READ,ZOHOPEOPLE.forms.READ,ZOHOPEOPLE.forms.UPDATE,ZOHOPEOPLE.leave.READ,ZOHOPEOPLE.attendance.ALL}
+  employee_fields:
+    employee_id: EmployeeID
+    email: EmailID
+    first_name: FirstName
+    last_name: LastName
+    department: Department
+    job_title: Designation
+    manager_id: Reporting_To
+    phone: Mobile
+    address: Permanent_Address
+    emergency_contact: Emergency_Contact
+  profile_update_fields:
+    phone: Mobile
+    address: Permanent_Address
+    emergency_contact: Emergency_Contact
+  # Demo-only name mapping; confirm categories and eligibility against HR policy before real use.
+  leave_type_names:
+    medical: Sick Leave
+    personal: Casual Leave
+    annual: Earned Leave
+  attendance:
+    present_statuses:
+      - Present
+    unpaid_statuses:
+      - Absent
+    scheduled_statuses:
+      - Present
+      - Absent
 retrieval:
   minimum_score: 0.2
   result_limit: 4
@@ -34,6 +74,7 @@ features:
   profile_update: true
   policy_qa: true
   out_of_scope: true
+  payroll: true
 logging:
   level: INFO
   mask_pii: true

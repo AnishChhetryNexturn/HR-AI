@@ -1,0 +1,220 @@
+import json
+from datetime import date
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+
+from hr_ai.domain.entities.leave import LeaveRequest
+from hr_ai.domain.errors import IntegrationError
+from hr_ai.infrastructure.hrms.zoho_people.attendance import ZohoAttendanceRepository
+from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
+from hr_ai.infrastructure.hrms.zoho_people.employee import ZohoEmployeeRepository
+from hr_ai.infrastructure.hrms.zoho_people.leave import ZohoLeaveRepository
+
+
+class TokenProvider:
+    def get_access_token(self, employee_id: str) -> str:
+        assert employee_id == "E1001"
+        return "access-token"
+
+    def get_employee_email(self, employee_id: str) -> str:
+        assert employee_id == "E1001"
+        return "alex@example.test"
+
+    def get_employee_record_id(self, employee_id: str) -> str:
+        assert employee_id == "E1001"
+        return "zoho-record-1"
+
+
+def _client(handler: httpx.MockTransport) -> tuple[ZohoPeopleClient, httpx.Client]:
+    http_client = httpx.Client(transport=handler)
+    return ZohoPeopleClient(TokenProvider(), "https://people.zoho.in", http_client), http_client
+
+
+def _employee_response() -> dict[str, object]:
+    return {
+        "response": {
+            "status": 0,
+            "result": [
+                {
+                    "zoho-record-1": [
+                        {
+                            "Zoho_ID": "zoho-record-1",
+                            "EmployeeID": "E1001",
+                            "EmailID": "alex@example.test",
+                            "FirstName": "Alex",
+                            "LastName": "Morgan",
+                            "Department": "People",
+                            "Designation": "HR Partner",
+                            "Mobile": "+1-555-0101",
+                        }
+                    ]
+                }
+            ],
+        }
+    }
+
+
+def test_zoho_employee_reads_and_updates_only_mapped_profile_fields() -> None:
+    requests: list[httpx.Request] = []
+    employee_data = _employee_response()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.headers["Authorization"] == "Zoho-oauthtoken access-token"
+        if request.url.path.endswith("/updateRecord"):
+            update_data = parse_qs(request.content.decode())
+            values = json.loads(update_data["inputData"][0])
+            record = employee_data["response"]["result"][0]["zoho-record-1"][0]
+            record.update(values)
+            return httpx.Response(200, json={"response": {"status": 0}})
+        return httpx.Response(200, json=employee_data)
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    repository = ZohoEmployeeRepository(
+        client,
+        {
+            "employee_id": "EmployeeID",
+            "email": "EmailID",
+            "first_name": "FirstName",
+            "last_name": "LastName",
+            "department": "Department",
+            "job_title": "Designation",
+            "phone": "Mobile",
+        },
+        {"phone": "Mobile"},
+    )
+
+    employee = repository.get_employee("E1001")
+    assert employee.name == "Alex Morgan"
+    assert employee.attributes["phone"] == "+1-555-0101"
+    updated = repository.update_profile("E1001", {"phone": "+1-555-0155"})
+    assert updated.attributes["phone"] == "+1-555-0155"
+    assert len(requests) == 4
+    update_data = parse_qs(requests[2].content.decode())
+    assert update_data["recordId"] == ["zoho-record-1"]
+    assert json.loads(update_data["inputData"][0]) == {"Mobile": "+1-555-0155"}
+    with pytest.raises(ValueError, match="No Zoho field mapping"):
+        repository.update_profile("E1001", {"salary": "100"})
+    assert len(requests) == 4
+    http_client.close()
+
+
+def test_zoho_leave_and_attendance_data_are_mapped_to_domain_records() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("getLeaveTypeDetails"):
+            return httpx.Response(
+                200,
+                json={
+                    "response": {
+                        "status": 0,
+                        "result": [
+                            {"Name": "Annual Leave", "BalanceCount": "7.5", "AvailedCount": "2"}
+                        ],
+                    }
+                },
+            )
+        if request.url.path.endswith("getUserReport"):
+            return httpx.Response(
+                200,
+                json={
+                    "attendanceDetails": {
+                        "2026-10-01": {"Status": "Present"},
+                        "2026-10-02": {"Status": "Absent"},
+                        "2026-10-03": {"Status": "Weekly Off"},
+                    }
+                },
+            )
+        raise AssertionError(f"Unexpected Zoho request: {request.url.path}")
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    leave = ZohoLeaveRepository(client, {"annual": "Annual Leave"})
+    balance = leave.get_balance("E1001", "annual")
+    assert balance.available_days == 7.5
+    assert balance.used_days == 2
+    attendance = ZohoAttendanceRepository(
+        client,
+        present_statuses={"Present"},
+        unpaid_statuses={"Absent"},
+        scheduled_statuses={"Present", "Absent"},
+    ).get_summary("E1001", date(2026, 10, 1), date(2026, 10, 3))
+    assert attendance.scheduled_days == 2
+    assert attendance.present_days == 1
+    assert attendance.unpaid_days == 1
+    http_client.close()
+
+
+def test_zoho_client_surfaces_api_level_errors() -> None:
+    client, http_client = _client(
+        httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                json={"response": {"status": 1, "message": "Permission denied"}},
+            )
+        )
+    )
+    with pytest.raises(RuntimeError, match="rejected the API request"):
+        client.get("E1001", "/api/forms/employee/getRecords")
+    http_client.close()
+
+
+def test_zoho_client_reports_http_status_and_path_without_query_data() -> None:
+    client, http_client = _client(
+        httpx.MockTransport(
+            lambda _request: httpx.Response(
+                403,
+                json={"response": {"errors": {"code": 7013, "message": "Permission denied"}}},
+            )
+        )
+    )
+    with pytest.raises(
+        IntegrationError,
+        match=r"HTTP 403 \(Zoho code 7013\) for GET /api/forms/employee/getRecords",
+    ) as exc_info:
+        client.get(
+            "E1001",
+            "/api/forms/employee/getRecords",
+            params={"searchText": "private-value"},
+        )
+    assert "private-value" not in str(exc_info.value)
+    http_client.close()
+
+
+def test_zoho_leave_requests_map_returned_records() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        year = date.today().year
+        assert request.url.params["from_date"] == f"01-Jan-{year}"
+        assert request.url.params["to_date"] == f"31-Dec-{year}"
+        assert request.url.params["approval_status"] == "ALL"
+        assert request.url.params["data_select"] == "MINE"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "leave_type": {"name": "Annual Leave"},
+                        "from_date": "2026-10-12",
+                        "to_date": "2026-10-13",
+                        "days": {
+                            "2026-10-12": {"leave_count": 1},
+                            "2026-10-13": {"leave_count": 0.5},
+                        },
+                    }
+                ]
+            },
+        )
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    leave = ZohoLeaveRepository(client, {})
+    requests = leave.get_requests("E1001")
+    assert requests == [
+        LeaveRequest(
+            employee_id="E1001",
+            leave_type="Annual Leave",
+            start_date=date(2026, 10, 12),
+            end_date=date(2026, 10, 13),
+            requested_days=1.5,
+        )
+    ]
+    http_client.close()

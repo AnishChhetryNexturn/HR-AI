@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -16,13 +17,15 @@ class Settings(BaseSettings):
         env_prefix="HR_AI_",
         env_nested_delimiter="__",
         env_file=".env",
-        extra="allow",
+        extra="ignore",
     )
 
     environment: str = "local"
     adapters: dict[str, str] = Field(default_factory=dict)
-    auth: dict[str, str] = Field(default_factory=dict)
+    auth: dict[str, str] = Field(default_factory=dict, repr=False)
     models: dict[str, dict[str, str]] = Field(default_factory=dict)
+    llm: dict[str, str] = Field(default_factory=dict)
+    zoho: dict[str, Any] = Field(default_factory=dict, repr=False)
     retrieval: dict[str, float | int] = Field(default_factory=dict)
     features: dict[str, bool] = Field(default_factory=dict)
     logging: dict[str, str | bool | list[str]] = Field(default_factory=dict)
@@ -34,8 +37,10 @@ class Settings(BaseSettings):
     @classmethod
     def from_yaml(cls, path: Path | None = None) -> "Settings":
         """Load YAML configuration, expanding placeholders and applying env overrides."""
+        env = {key: value for key, value in dotenv_values(".env").items() if value is not None}
+        env.update(os.environ)
         default_dir = str(path.parent) if path else "config"
-        config_dir = Path(os.environ.get("HR_AI_CONFIG_DIR", default_dir))
+        config_dir = Path(env.get("HR_AI_CONFIG_DIR", default_dir))
         config_path = path or config_dir / "app.yaml"
         try:
             with config_path.open(encoding="utf-8") as file:
@@ -61,7 +66,7 @@ class Settings(BaseSettings):
                         raise ValueError(f"Unclosed environment placeholder in {value!r}")
                     expression = output[start + 2 : end]
                     variable, separator, fallback = expression.partition(":-")
-                    replacement = os.environ.get(variable, fallback if separator else "")
+                    replacement = env.get(variable, fallback if separator else "")
                     output = output[:start] + replacement + output[end + 1 :]
                 return output
             return value
@@ -88,7 +93,6 @@ class Settings(BaseSettings):
 
             resolved = merge(resolved, expand(local))
         resolved["config_dir"] = str(config_dir)
-        env = os.environ
         if "HR_AI_ENV" in env:
             resolved["environment"] = env["HR_AI_ENV"]
         if "HR_AI_DATABASE_URL" in env:
@@ -97,6 +101,8 @@ class Settings(BaseSettings):
             resolved.setdefault("logging", {})["level"] = env["HR_AI_LOG_LEVEL"]
         if "HR_AI_AUTH_MODE" in env:
             resolved.setdefault("adapters", {})["auth"] = env["HR_AI_AUTH_MODE"]
+        if "HR_AI_LLM_PROVIDER" in env:
+            resolved.setdefault("adapters", {})["llm_provider"] = env["HR_AI_LLM_PROVIDER"]
         for variable, raw_value in env.items():
             if not variable.startswith("HR_AI_") or "__" not in variable:
                 continue

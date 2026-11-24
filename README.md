@@ -21,7 +21,7 @@ Domain ports (Protocols)
      v
 Container ---- Mock HRMS / Fake LLM / In-memory retrieval / auditors
      |
-     +-------- Optional adapter stubs (Zoho People / PostgreSQL)
+     +-------- Zoho People OAuth/HR adapters / PostgreSQL adapters
 ```
 
 The domain has no web or graph framework dependencies. Infrastructure adapters
@@ -142,31 +142,61 @@ citation fields, while the router receives the most recent
 
 ## Quickstart
 
-Requires Python 3.11 or newer.
+Requires Python 3.11 or newer; Python 3.12 is recommended on Windows.
 
 ```powershell
-python -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-make install
-make test
-make run
+Copy-Item .env.example .env
+python -m pip install -e ".[dev]"
+python -m pytest
+python -m uvicorn hr_ai.interfaces.api.main:app --reload --app-dir src
 ```
 
-If GNU Make is not available on Windows, the equivalent commands are
-`py -3.11 -m pip install -e ".[dev]"`, `py -3.11 -m pytest`, and
-`py -3.11 -m uvicorn hr_ai.interfaces.api.main:app --reload --app-dir src`.
-
-The API is available at `http://127.0.0.1:8000`; `GET /health` checks liveness
-and `POST /chat` accepts a `thread_id` and `message`. The default mock
+The web app and API are available at `http://localhost:8000`; open the root URL
+for the employee dashboard and chat UI, or `/docs` for interactive API docs.
+For Zoho OAuth, use the same host throughout sign-in: the browser URL, the
+registered redirect URI, and `HR_AI_ZOHO_REDIRECT_URI` must match exactly.
+The default callback is `http://localhost:8000/auth/callback`. If you use
+`127.0.0.1` instead, set the environment variable and register that exact URI
+with Zoho.
+`GET /health` checks liveness and `POST /chat` accepts a `thread_id` and
+`message`. The default mock
 authenticator uses employee `E1001`. Run `hr-ai-chat` (or
 `python -m hr_ai.interfaces.cli.chat`) for an interactive local session. The
 profile update flow pauses for confirmation before writing the mock HRMS and
 recording an audit event.
 
-Set `HR_AI_FAKE_LLM_SCRIPT` to a JSON object of role-to-response strings to script
-local model responses. `HR_AI_CONFIG_DIR` selects another configuration folder;
-database URL, environment, logging level, and the JWT secret are supplied through
-environment variables.
+The default provider is a fake model for an offline demo. For an actual local
+AI model, install Ollama, run `ollama pull gemma3:1b`, and set
+`HR_AI_LLM_PROVIDER=ollama` in `.env`. Ollama must be running locally; no AI API
+key is required. `HR_AI_FAKE_LLM_SCRIPT` can instead script fake model responses.
+Configuration values such as the database URL, environment, logging level,
+provider, and secrets are read from `.env` or environment variables.
+
+## Demo API endpoints
+
+The app exposes authenticated HR resources:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /health` | Liveness check |
+| `GET /ready` | Readiness check |
+| `GET /auth/status` | Sign-in and feature status |
+| `GET /auth/login` | Start Zoho Accounts sign-in when enabled |
+| `POST /auth/logout` | End the current browser session |
+| `GET /me` or `GET /profile` | Authenticated employee profile |
+| `GET /leave/balances` | Configured leave balances |
+| `GET /leave/balance/{leave_type}` | One leave balance |
+| `GET /leave/requests` | Leave requests |
+| `GET /attendance` | Attendance summary |
+| `GET /payslip` | Payslip for the configured default period |
+| `GET /payslip/{period}` | Payslip for a selected period |
+| `POST /chat` | Conversational turn or profile-update confirmation |
+
+Interactive API documentation is available at `http://localhost:8000/docs`.
+Set `HR_AI_CORS_ORIGINS` to a comma-separated list of browser origins when a
+separate demo frontend calls the API.
 
 ## Common commands
 
@@ -183,13 +213,53 @@ environment variables.
 
 ## Configuration and adapter selection
 
-`config/app.yaml` selects an adapter for each port. For example, change
-`adapters.employee_repo` from `mock` to `zoho_people` to select the Zoho stub.
-The stub raises a clear `NotImplementedError` when first used; no credentials
-or Zoho account are required. The same selection pattern applies to other HRMS
-ports. `config/app.local.yaml` is a small local override example. Model-role
-names, retrieval thresholds, feature flags, field policy, intent examples,
-leave rules, and prompt templates are externalized under `config/`.
+`config/app.yaml` selects an adapter for each port. The safe default uses mock
+authentication, mock HR data, and the fake LLM. To connect a Zoho People
+organization for local testing:
+
+1. Register a Zoho OAuth client in the appropriate Zoho data center and add
+   the exact redirect URI you will use. For the default local setup, use
+   `http://localhost:8000/auth/callback`.
+2. Edit the untracked `.env` file: replace its `HR_AI_AUTH_MODE=mock` entry and
+   add the Zoho client ID and secret:
+
+   ```dotenv
+   HR_AI_AUTH_MODE=zoho_accounts
+   HR_AI_ZOHO_REDIRECT_URI=http://localhost:8000/auth/callback
+   HR_AI_ZOHO_CLIENT_ID=your-client-id
+   HR_AI_ZOHO_CLIENT_SECRET=your-client-secret
+   HR_AI_ADAPTERS__EMPLOYEE_REPO=zoho_people
+   HR_AI_ADAPTERS__LEAVE_REPO=zoho_people
+   HR_AI_ADAPTERS__ATTENDANCE_REPO=zoho_people
+   ```
+
+   If you use `127.0.0.1`, replace `localhost` in both the redirect URI and
+   browser URL. Keep the Zoho Accounts and People URLs aligned with your Zoho
+   data center; the defaults in `config/app.yaml` are for Zoho India.
+
+3. Check `zoho.employee_fields`, `zoho.profile_update_fields`,
+   `zoho.leave_type_names`, and `zoho.attendance` in `config/app.yaml` against
+   the field names, leave names, and status values used by your Zoho People
+   organization. Do not guess leave-type mappings.
+4. Start the server and open `http://localhost:8000`; employees sign in through
+   their own Zoho Accounts. Do not paste credentials or employee data into chat.
+
+The app keeps Zoho tokens and login sessions in process memory; users must sign
+in again after a restart. This is for local demos only, not public hosting.
+There is no Zoho Payroll adapter: selecting Zoho Accounts automatically hides
+the demo payslip and disables LOP analysis to avoid showing mock compensation
+data to real employees. The profile-update flow still requires the chat's
+human confirmation before it sends an update to Zoho.
+
+Never commit `.env` or paste credentials into chat. `.env.example` contains
+placeholders and safe local defaults; copy it to `.env` and keep real OAuth
+credentials only in that untracked file or in environment variables.
+
+Set `HR_AI_LLM_PROVIDER=ollama` in `.env` to use local Ollama; otherwise the
+scriptable fake model remains selected. `config/app.local.yaml` is a local
+configuration override example. Model-role names, retrieval thresholds,
+feature flags, field policy, intent examples, leave rules, and prompt templates
+are externalized under `config/`.
 
 ## Add an adapter
 
@@ -212,8 +282,11 @@ tool argument, and add feature unit, graph, and evaluation tests.
 
 ## Deferred integrations
 
-The Zoho People and PostgreSQL auditor/checkpointer/retriever implementations
-are explicit scaffolding stubs. The local default does not connect to them.
-Policy QA runs as a dedicated subgraph: retrieve, relevance gate, constrained
-generation, verifier, exact source-citation check, then answer or refusal.
-Low-confidence retrieval refuses before answer generation or verifier calls.
+Zoho People profile, leave, and attendance adapters use the signed-in employee's
+OAuth token. Confirm Zoho API response fields, access scopes, and leave-type
+mappings against the organization's account before a demo. Zoho Payroll and
+the PostgreSQL auditor/checkpointer/retriever integrations are not available
+in the current demo. Policy QA runs as a dedicated subgraph: retrieve,
+relevance gate, constrained generation, verifier, exact source-citation check,
+then answer or refusal. Low-confidence retrieval refuses before answer
+generation or verifier calls.

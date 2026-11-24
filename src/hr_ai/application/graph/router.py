@@ -1,5 +1,6 @@
 import json
 from collections.abc import Collection
+from typing import Any
 
 from hr_ai.application.graph.state import GraphState
 from hr_ai.application.runtime import RuntimeServices
@@ -18,10 +19,18 @@ def route_intent(
         intent_config = yaml.safe_load(file)
     if not isinstance(intent_config, dict) or not isinstance(intent_config.get("intents"), dict):
         raise ValueError(f"Intent configuration {examples_path} must define an intents mapping")
+    all_intents: dict[str, Any] = intent_config["intents"]
+    direct_match = _match_direct_example(state["message"], all_intents)
+    if direct_match is not None:
+        intent, config = direct_match
+        if intent in allowed_intents:
+            return {"intent": intent}
+        unavailable_response = config.get("unavailable_response")
+        if isinstance(unavailable_response, str) and unavailable_response.strip():
+            return {"intent": "out_of_scope", "response": unavailable_response.strip()}
+        return {"intent": "out_of_scope"}
     intent_config["intents"] = {
-        intent: config
-        for intent, config in intent_config["intents"].items()
-        if intent in allowed_intents
+        intent: config for intent, config in all_intents.items() if intent in allowed_intents
     }
     prompt_path = services.config_dir / "prompts" / "router.md"
     template = prompt_path.read_text(encoding="utf-8")
@@ -35,3 +44,30 @@ def route_intent(
     )
     intent = services.llm.generate("router", prompt).strip()
     return {"intent": intent if intent in allowed_intents else "out_of_scope"}
+
+
+def _match_direct_example(
+    message: str,
+    intents: dict[str, Any],
+) -> tuple[str, dict[str, Any]] | None:
+    normalized_message = _normalize(message)
+    for intent, config in intents.items():
+        if not isinstance(config, dict):
+            continue
+        direct_examples = config.get("direct_examples", [])
+        if not isinstance(direct_examples, list):
+            continue
+        for example in direct_examples:
+            normalized_example = _normalize(example) if isinstance(example, str) else ""
+            if normalized_example and (
+                normalized_message == normalized_example
+                or normalized_message.startswith(f"{normalized_example} ")
+            ):
+                return intent, config
+    return None
+
+
+def _normalize(value: str) -> str:
+    return " ".join(
+        "".join(character.casefold() if character.isalnum() else " " for character in value).split()
+    )

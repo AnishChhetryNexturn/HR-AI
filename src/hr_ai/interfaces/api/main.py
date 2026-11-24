@@ -1,19 +1,64 @@
-from fastapi import FastAPI
+import logging
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from hr_ai.application.graph.main_graph import build_main_graph
 from hr_ai.container import RuntimeContainer, build_container
+from hr_ai.domain.errors import IntegrationError
+from hr_ai.interfaces.api.routes_auth import router as auth_router
 from hr_ai.interfaces.api.routes_chat import router as chat_router
 from hr_ai.interfaces.api.routes_health import router as health_router
+from hr_ai.interfaces.api.routes_hr import router as hr_router
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(container: RuntimeContainer | None = None) -> FastAPI:
     """Create the API and initialize the graph with configured adapters."""
     resolved = container or build_container()
-    app = FastAPI(title="HR-AI", version="0.1.0")
+    app = FastAPI(
+        title="HR-AI",
+        version="0.1.0",
+        description="Authenticated conversational HR assistant demo API",
+    )
     app.state.container = resolved
     app.state.graph = build_main_graph(resolved)
+
+    @app.exception_handler(IntegrationError)
+    async def handle_integration_error(
+        _request: Request,
+        exc: IntegrationError,
+    ) -> JSONResponse:
+        logger.warning("External service request failed: %s", exc)
+        return JSONResponse(status_code=502, content={"detail": str(exc)})
+
+    cors_origins = [
+        origin.strip()
+        for origin in os.getenv("HR_AI_CORS_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
+    if cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
     app.include_router(chat_router)
+    app.include_router(auth_router)
+    app.include_router(hr_router)
     app.include_router(health_router)
+    app.mount(
+        "/",
+        StaticFiles(directory=Path(__file__).with_name("web"), html=True),
+        name="web",
+    )
     return app
 
 
