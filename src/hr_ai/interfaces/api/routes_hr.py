@@ -24,6 +24,7 @@ from hr_ai.domain.errors import ConflictError, NotFoundError
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import (
     AttendancePunchRequest,
+    LeaveBalanceResponse,
     LeavePreviewResponse,
     LeaveSubmissionRequest,
 )
@@ -42,6 +43,14 @@ def _employee_id(
 def _require_payroll(request: Request) -> None:
     if not get_container(request).settings.features.get("payroll", True):
         raise HTTPException(status_code=404, detail="Payroll is not enabled for this workspace")
+
+
+def _leave_display_name(container: RuntimeContainer, leave_type: str) -> str:
+    mappings = container.settings.zoho.get("leave_type_names", {})
+    display_name = mappings.get(leave_type) if isinstance(mappings, dict) else None
+    if isinstance(display_name, str):
+        return display_name
+    return leave_type.replace("_", " ").title()
 
 
 def _attendance_now(request: Request) -> datetime:
@@ -67,18 +76,24 @@ def get_profile(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.get("/leave/balances", response_model=list[LeaveBalance])
+@router.get("/leave/balances", response_model=list[LeaveBalanceResponse])
 def get_leave_balances(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> list[LeaveBalance]:
+) -> list[LeaveBalanceResponse]:
     """Get all configured leave balances for the authenticated employee."""
     container = get_container(request)
     employee_id = _employee_id(request, credentials)
-    balances: list[LeaveBalance] = []
+    balances: list[LeaveBalanceResponse] = []
     for leave_type in container.leave_rules.leave_categories:
         try:
-            balances.append(container.leave_repo.get_balance(employee_id, leave_type))
+            balance = container.leave_repo.get_balance(employee_id, leave_type)
+            balances.append(
+                LeaveBalanceResponse(
+                    **balance.model_dump(),
+                    display_name=_leave_display_name(container, leave_type),
+                )
+            )
         except NotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
     return balances

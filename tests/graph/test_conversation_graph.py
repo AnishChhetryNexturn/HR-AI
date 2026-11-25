@@ -175,9 +175,12 @@ def test_leave_data_response_is_readable_and_does_not_expose_json() -> None:
     response = result["response"]
     assert result["intent"] == "leave_data"
     assert "Your leave balances:" in response
-    assert "Medical: 8 days available (2 days used)" in response
+    assert "Bereavement: 0 days available (0 days used)" in response
     assert "Personal: 5 days available (1 day used)" in response
     assert "Annual: 12 days available (6 days used)" in response
+    assert "Compensatory Off: 0 days available (0 days used)" in response
+    assert "Loss Of Pay: 0 days available (0 days used)" in response
+    assert "Optional Holiday: 0 days available (0 days used)" in response
     assert "Annual: 2 days requested, Dec 10, 2026 to Dec 11, 2026" in response
     assert '"balances"' not in response
 

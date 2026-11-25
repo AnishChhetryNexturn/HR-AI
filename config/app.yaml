@@ -50,11 +50,14 @@ zoho:
     phone: Mobile
     address: Permanent_Address
     emergency_contact: Emergency_Contact
-  # Demo-only name mapping; confirm categories and eligibility against HR policy before real use.
+  # Zoho leave labels must match the names configured in the organization.
   leave_type_names:
-    medical: Sick Leave
+    bereavement: Bereavement Leave
     personal: Casual Leave
+    compensatory_off: Compensatory Off
     annual: Earned Leave
+    loss_of_pay: Loss Of Pay
+    optional_holiday: Optional Holiday
   attendance:
     timezone: ${HR_AI_ORG_TIMEZONE:-Asia/Kolkata}
     present_statuses:

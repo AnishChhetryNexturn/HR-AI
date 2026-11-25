@@ -4,7 +4,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from hr_ai.domain.entities.attendance import AttendanceLocation
-from hr_ai.domain.entities.leave import HalfDaySession, LeaveDay, LeaveDuration
+from hr_ai.domain.entities.leave import HalfDaySession, LeaveBalance, LeaveDay, LeaveDuration
 
 
 class ChatRequest(BaseModel):
@@ -37,6 +37,12 @@ class AuthStatusResponse(BaseModel):
     login_required: bool
     authenticated: bool
     payroll_enabled: bool = True
+
+
+class LeaveBalanceResponse(LeaveBalance):
+    """Leave balance with the configured provider-facing category name."""
+
+    display_name: str
 
 
 class LeaveDaySubmission(BaseModel):

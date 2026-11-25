@@ -158,11 +158,23 @@ def test_demo_hr_read_apis() -> None:
     balances = client.get("/leave/balances")
     assert balances.status_code == 200
     assert {item["leave_type"] for item in balances.json()} == {
-        "medical",
+        "bereavement",
         "personal",
+        "compensatory_off",
         "annual",
+        "loss_of_pay",
+        "optional_holiday",
     }
-    assert client.get("/leave/balance/medical").json()["available_days"] == 8
+    assert {item["display_name"] for item in balances.json()} == {
+        "Bereavement Leave",
+        "Casual Leave",
+        "Compensatory Off",
+        "Earned Leave",
+        "Loss Of Pay",
+        "Optional Holiday",
+    }
+    assert client.get("/leave/balance/bereavement").json()["available_days"] == 0
+    assert client.get("/leave/balance/medical").status_code == 404
     assert client.get("/leave/requests").json()[0]["leave_type"] == "annual"
 
     attendance = client.get("/attendance")
@@ -241,10 +253,12 @@ def test_leave_preview_and_status_include_chargeable_half_days() -> None:
     today = date.today()
     days_until_friday = (4 - today.weekday()) % 7 or 7
     friday = today + timedelta(days=days_until_friday)
+    if (friday - today).days < 7:
+        friday += timedelta(days=7)
     container.leave_repo.get_holidays = Mock(return_value={friday + timedelta(days=3)})
     tuesday = friday + timedelta(days=4)
     request = {
-        "leave_type": "personal",
+        "leave_type": "annual",
         "start_date": friday.isoformat(),
         "end_date": tuesday.isoformat(),
         "days": [
@@ -253,6 +267,7 @@ def test_leave_preview_and_status_include_chargeable_half_days() -> None:
                 "duration": "half_day",
                 "session": "first_half",
             },
+            {"leave_date": (friday + timedelta(days=3)).isoformat(), "duration": "full_day"},
             {"leave_date": tuesday.isoformat(), "duration": "full_day"},
         ],
     }
@@ -261,12 +276,9 @@ def test_leave_preview_and_status_include_chargeable_half_days() -> None:
 
     assert preview.status_code == 200
     preview_body = preview.json()
-    assert preview_body["requested_days"] == 4.5
+    assert preview_body["requested_days"] == 1.5
     assert [day["leave_date"] for day in preview_body["days"]] == [
         friday.isoformat(),
-        (friday + timedelta(days=1)).isoformat(),
-        (friday + timedelta(days=2)).isoformat(),
-        (friday + timedelta(days=3)).isoformat(),
         tuesday.isoformat(),
     ]
 
@@ -275,7 +287,7 @@ def test_leave_preview_and_status_include_chargeable_half_days() -> None:
         json={**request, "expected_days": preview_body["days"], "confirmed": True},
     )
     assert submitted.status_code == 201
-    assert submitted.json()["requested_days"] == 4.5
+    assert submitted.json()["requested_days"] == 1.5
     status = client.get(f"/leave/requests/{submitted.json()['request_id']}")
     assert status.status_code == 200
     assert status.json()["status"] == "SUBMITTED"
@@ -284,18 +296,22 @@ def test_leave_preview_and_status_include_chargeable_half_days() -> None:
 
 def test_leave_submission_requires_reconfirmation_when_holiday_calendar_changes() -> None:
     container = build_container()
-    monday = date.today() + timedelta(days=(7 - date.today().weekday()) % 7)
+    today = date.today()
+    monday = today + timedelta(days=(7 - today.weekday()) % 7)
     if monday.weekday() != 0:
         monday += timedelta(days=(7 - monday.weekday()) % 7)
+    if (monday - today).days < 7:
+        monday += timedelta(days=7)
     tuesday, wednesday = monday + timedelta(days=1), monday + timedelta(days=2)
     container.leave_repo.get_holidays = Mock(side_effect=[{tuesday}, set()])
     client = TestClient(create_app(container))
     request = {
-        "leave_type": "personal",
+        "leave_type": "annual",
         "start_date": monday.isoformat(),
         "end_date": wednesday.isoformat(),
         "days": [
             {"leave_date": monday.isoformat(), "duration": "full_day"},
+            {"leave_date": tuesday.isoformat(), "duration": "full_day"},
             {"leave_date": wednesday.isoformat(), "duration": "full_day"},
         ],
     }
@@ -304,7 +320,6 @@ def test_leave_submission_requires_reconfirmation_when_holiday_calendar_changes(
     assert preview.status_code == 200
     assert [day["leave_date"] for day in preview.json()["days"]] == [
         monday.isoformat(),
-        tuesday.isoformat(),
         wednesday.isoformat(),
     ]
     submitted = client.post(

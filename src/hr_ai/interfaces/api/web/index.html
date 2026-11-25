@@ -238,7 +238,7 @@
       </main>
     </div>
     <script>
-      const state = { page: "overview", profile: null, balances: [], requests: [], attendance: null, dailyEntries: [], payslip: null, payrollEnabled: true, authRequired: false, busy: false, leaveSelections: [], leavePreview: null };
+      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, dailyEntries: [], payslip: null, payrollEnabled: true, authRequired: false, busy: false, leaveSelections: [], leavePreview: null };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
         days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -306,7 +306,7 @@
           const used = Number(item.used_days || 0);
           const total = used + Number(item.available_days || 0);
           const width = total ? Math.max(0, Math.min(100, (used / total) * 100)) : 0;
-          return `<div><div class="leave-row-head"><span>${safe(item.leave_type)} leave</span><span>${safe(item.available_days)} days available</span></div><div class="progress"><span style="width:${width}%"></span></div></div>`;
+          return `<div><div class="leave-row-head"><span>${safe(item.display_name || item.leave_type)}</span><span>${safe(item.available_days)} days available</span></div><div class="progress"><span style="width:${width}%"></span></div></div>`;
         }).join("");
         return `${pageHeading("Your HR at a glance", `Good to see you, ${safe((state.profile?.name || "there").split(" ")[0])}.`, "Here's a quick look at your people essentials.", `<span class="date-label">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</span>`)}
           <div class="grid stats">
@@ -331,8 +331,8 @@
           </div>`;
       }
       function renderLeave() {
-        const rows = state.balances.map((item) => `<tr><td>${safe(item.leave_type)}</td><td>${safe(item.available_days)}</td><td>${safe(item.used_days)}</td><td>${Number(item.available_days || 0) + Number(item.used_days || 0)}</td></tr>`).join("");
-        const options = state.balances.map((item) => `<option value="${safe(item.leave_type)}">${safe(item.leave_type)}</option>`).join("");
+        const rows = state.balances.map((item) => `<tr><td>${safe(item.display_name || item.leave_type)}</td><td>${safe(item.available_days)}</td><td>${safe(item.used_days)}</td><td>${Number(item.available_days || 0) + Number(item.used_days || 0)}</td></tr>`).join("");
+        const options = state.balances.map((item) => `<option value="${safe(item.leave_type)}">${safe(item.display_name || item.leave_type)}</option>`).join("");
         const requests = state.requests.map((item) => `<div class="request-row"><div><div class="request-type">${safe(item.leave_type)} leave · ${safe(item.requested_days)} days</div><div class="request-dates">${safe(item.start_date)} – ${safe(item.end_date)}${item.request_id ? ` · Ref ${safe(item.request_id)}` : ""}</div>${item.request_id ? `<button class="action-button secondary" type="button" data-refresh-leave="${safe(item.request_id)}">Refresh status</button>` : ""}</div><span class="status-tag">${safe(item.status || "On record")}</span></div>`).join("") || '<div class="empty">No leave requests on record.</div>';
         const leaveDays = state.leaveSelections.map((day) => leaveDayEditorHTML(day)).join("");
         return `${pageHeading("Time away", "Leave", "Check balances, select full or half days, and review the chargeable dates before submitting.")}
@@ -502,7 +502,11 @@
       function renderPage() {
         const content = document.getElementById("content");
         const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance, payroll: renderPayroll };
-        content.innerHTML = (renderers[state.page] || renderOverview)();
+        const balanceError = state.balanceError
+          ? `<article class="card" role="alert"><p class="subhead">Leave balances couldn't be loaded: ${safe(state.balanceError)}</p><button class="assistant-link" data-retry-balances>Retry leave balances</button></article>`
+          : "";
+        content.innerHTML = `${balanceError}${(renderers[state.page] || renderOverview)()}`;
+        content.querySelector("[data-retry-balances]")?.addEventListener("click", retryBalances);
         if (state.page === "assistant") {
           const log = document.getElementById("chat-log");
           log.scrollTop = log.scrollHeight;
@@ -601,16 +605,36 @@
           state.authRequired = auth.login_required;
           state.payrollEnabled = auth.payroll_enabled;
           document.querySelector('[data-page="payroll"]').hidden = !state.payrollEnabled;
-          const [profile, balances, requests, attendance, dailyEntries, payslip] = await Promise.all([
-            api("/me"), api("/leave/balances"), api("/leave/requests"), api("/attendance"), api("/attendance/today"),
+          const balancesPromise = api("/leave/balances").then(
+            (balances) => ({ balances, error: null }),
+            (error) => ({ balances: null, error: error.message })
+          );
+          const [profile, balanceResult, requests, attendance, dailyEntries, payslip] = await Promise.all([
+            api("/me"), balancesPromise, api("/leave/requests"), api("/attendance"), api("/attendance/today"),
             state.payrollEnabled ? api("/payslip") : Promise.resolve(null)
           ]);
-          Object.assign(state, { profile, balances, requests, attendance, dailyEntries, payslip });
+          Object.assign(state, { profile, requests, attendance, dailyEntries, payslip });
+          state.balances = balanceResult.balances || [];
+          state.balanceError = balanceResult.error;
           updateHeader();
           renderPage();
         } catch (error) {
           document.getElementById("content").innerHTML = `${pageHeading("Connection issue", "Can't load your workspace", "The API didn't return your HR data. Check that the server is running, then try again.")}<article class="card"><p class="subhead">${safe(error.message)}</p><button class="assistant-link" id="retry">Try again</button></article>`;
           document.getElementById("retry").addEventListener("click", loadWorkspace);
+          showNotice(error.message, true);
+        }
+      }
+      async function retryBalances(event) {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          state.balances = await api("/leave/balances");
+          state.balanceError = null;
+          renderPage();
+          showNotice("Leave balances refreshed.");
+        } catch (error) {
+          state.balanceError = error.message;
+          renderPage();
           showNotice(error.message, true);
         }
       }

@@ -214,6 +214,12 @@ non-working dates between requested working days. The app previews the final
 chargeable dates and rechecks them before submission. If the holiday calendar
 or balance changes, review and confirm the updated preview. Submitted requests
 are read back from Zoho to verify their dates and half-day sessions.
+Earned leave requires seven days' notice and is limited to ten days per calendar
+month. Casual leave requires one day's notice, with late requests allowed only
+within seven days after the leave date, and is limited to two days per calendar
+week. Compensatory leave is limited to twelve days per year. Zoho People remains
+the source of available balances, accrual, carry-forward, and manager-released
+compensatory leave.
 
 ## Common commands
 
@@ -290,6 +296,8 @@ organization for local testing:
    used by your Zoho People organization. The OAuth scopes must permit employee
    profile updates, leave reads/creation, and attendance punches. Do not guess
    leave-type mappings.
+   A leave rule with `entitlement_days: null` trusts Zoho's available balance
+   as the request limit instead of applying a separate local entitlement cap.
 4. Start the server and open `http://localhost:8000`; employees sign in through
    their own Zoho Accounts. Attendance check-in/out requires browser location
    permission and explicit confirmation in the Attendance page or chat.

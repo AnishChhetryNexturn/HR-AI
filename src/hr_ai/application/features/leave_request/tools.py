@@ -17,6 +17,7 @@ from hr_ai.domain.services.leave_calendar import (
     leave_day_count,
     uses_working_day_calendar,
 )
+from hr_ai.domain.services.leave_policy import validate_leave_request_policy
 
 _DATE_PATTERN = re.compile(
     r"\b(?:"
@@ -130,9 +131,7 @@ def _leave_type_options(services: RuntimeServices) -> str:
 
 
 def _parse_dates(message: str, services: RuntimeServices) -> tuple[list[date], bool]:
-    attendance = services.settings.zoho.get("attendance", {})
-    timezone = attendance.get("timezone", "Asia/Kolkata") if isinstance(attendance, dict) else None
-    today = datetime.now(ZoneInfo(timezone)).date() if isinstance(timezone, str) else date.today()
+    today = _organization_today(services)
     month_range = _MONTH_RANGE_PATTERN.search(message)
     if month_range:
         month_name = month_range.group(1)
@@ -178,6 +177,12 @@ def _parse_dates(message: str, services: RuntimeServices) -> tuple[list[date], b
                 )
             ], False
     return sorted(set(values)), False
+
+
+def _organization_today(services: RuntimeServices) -> date:
+    attendance = services.settings.zoho.get("attendance", {})
+    timezone = attendance.get("timezone", "Asia/Kolkata") if isinstance(attendance, dict) else None
+    return datetime.now(ZoneInfo(timezone)).date() if isinstance(timezone, str) else date.today()
 
 
 def _parse_one_date(value: str, default_year: int) -> date | None:
@@ -232,19 +237,40 @@ def prepare_leave_request(
     ):
         raise ValueError("Every selected leave date must be within the requested date range.")
 
+    rule = services.leave_rules.leave_categories.get(normalized_type)
+    if rule is None:
+        raise ValueError(f"Leave type {normalized_type!r} is not configured.")
     mappings = services.settings.zoho.get("leave_type_names", {})
-    mapped_type = (
-        mappings.get(normalized_type, normalized_type)
-        if isinstance(mappings, dict)
-        else normalized_type
+    mapped_type_value = mappings.get(normalized_type) if isinstance(mappings, dict) else None
+    mapped_type = mapped_type_value if isinstance(mapped_type_value, str) else normalized_type
+    has_quotas = any(
+        limit is not None
+        for limit in (rule.max_days_per_month, rule.max_days_per_week, rule.max_days_per_year)
     )
+    existing_requests = services.leave_repo.get_requests(employee_id) if has_quotas else []
+    historical_dates = [
+        value
+        for request in existing_requests
+        for value in (request.start_date, request.end_date)
+    ]
+    tracking_start = min([request_start, *historical_dates])
+    tracking_end = max([request_end, *historical_dates])
     holidays = (
-        services.leave_repo.get_holidays(employee_id, request_start, request_end)
+        services.leave_repo.get_holidays(employee_id, tracking_start, tracking_end)
         if uses_working_day_calendar(mapped_type)
         else set()
     )
     chargeable_days = apply_leave_calendar(selected_days, mapped_type, holidays)
     requested_days = float(leave_day_count(chargeable_days))
+    validate_leave_request_policy(
+        rule=rule,
+        leave_type=normalized_type,
+        display_name=mapped_type,
+        requested_days=chargeable_days,
+        existing_requests=existing_requests,
+        holidays=holidays,
+        today=_organization_today(services),
+    )
     balance = services.leave_repo.get_balance(employee_id, normalized_type)
     eligibility = services.eligibility.evaluate(balance, requested_days)
     prepared = LeaveRequest(

@@ -14,7 +14,7 @@ class LeaveRuleEngine:
         category = self._rules.leave_categories.get(balance.leave_type)
         if category is None:
             raise RuleConfigurationError(f"No leave rules configured for {balance.leave_type!r}")
-        if category.allow_carryover:
+        if category.allow_carryover or category.entitlement_days is None:
             return balance.available_days
         configured_remaining = max(category.entitlement_days - balance.used_days, 0)
         return min(balance.available_days, configured_remaining)

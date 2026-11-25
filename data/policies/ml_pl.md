@@ -1,5 +1,4 @@
-# Medical and personal leave
+# Medical leave
 
-Medical and personal leave are subject to the configured leave rules for the employee's
-location and employment terms. Supporting documentation may be required based on the
-duration recorded in those rules. Ask HR for clarification about required documents.
+Medical leave is not a configured request category in this workspace. Contact
+HR to confirm the applicable policy and request process.

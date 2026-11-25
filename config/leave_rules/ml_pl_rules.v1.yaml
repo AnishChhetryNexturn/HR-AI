@@ -1,14 +1,20 @@
 version: "1"
 leave_categories:
-  medical:
-    entitlement_days: 10
-    allow_carryover: false
-    requires_documentation_after_days: 3
+  bereavement:
+    entitlement_days: null
   personal:
-    entitlement_days: 6
-    allow_carryover: false
-    requires_documentation_after_days: null
+    entitlement_days: null
+    minimum_notice_days: 1
+    backdate_window_days: 7
+    max_days_per_week: 2
+  compensatory_off:
+    entitlement_days: null
+    max_days_per_year: 12
   annual:
-    entitlement_days: 18
-    allow_carryover: true
-    requires_documentation_after_days: null
+    entitlement_days: null
+    minimum_notice_days: 7
+    max_days_per_month: 10
+  loss_of_pay:
+    entitlement_days: null
+  optional_holiday:
+    entitlement_days: null
