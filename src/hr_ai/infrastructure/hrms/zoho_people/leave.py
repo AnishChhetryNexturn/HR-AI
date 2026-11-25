@@ -3,7 +3,7 @@ from datetime import date, datetime
 from typing import Any
 
 from hr_ai.domain.entities.leave import LeaveBalance, LeaveRequest
-from hr_ai.domain.errors import NotFoundError
+from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 
 
@@ -112,11 +112,19 @@ class ZohoLeaveRepository:
         }
         if request.reason:
             data["reason"] = request.reason.strip()
-        result = self._client.post(
-            request.employee_id,
-            "/people/api/v3/leave-tracker/leaves",
-            data=data,
-        )
+        try:
+            result = self._client.post(
+                request.employee_id,
+                "/people/api/v3/leave-tracker/leaves",
+                data=data,
+            )
+        except IntegrationError as exc:
+            if exc.provider_code == "LEAVE_ALREADY_APPLIED_FOR_DATE":
+                raise ConflictError(
+                    "A leave request already exists for one or more of the selected dates. "
+                    "Review your leave requests before submitting again."
+                ) from exc
+            raise
         if result.get("status") != "success":
             raise RuntimeError("Zoho rejected the leave request")
         response_data = result.get("data")

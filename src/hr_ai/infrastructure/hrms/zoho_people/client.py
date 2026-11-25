@@ -97,7 +97,8 @@ class ZohoPeopleClient:
             code_hint = f" (Zoho code {error_code})" if error_code else ""
             raise IntegrationError(
                 f"Zoho People API returned HTTP {exc.response.status_code}{code_hint} "
-                f"for {method} {path}"
+                f"for {method} {path}",
+                provider_code=error_code,
             ) from exc
         except httpx.RequestError as exc:
             raise IntegrationError(

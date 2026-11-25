@@ -1,12 +1,12 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 from urllib.parse import parse_qs
 
 import httpx
 import pytest
 
 from hr_ai.domain.entities.leave import LeaveRequest
-from hr_ai.domain.errors import IntegrationError
+from hr_ai.domain.errors import ConflictError, IntegrationError
 from hr_ai.infrastructure.hrms.zoho_people.attendance import ZohoAttendanceRepository
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 from hr_ai.infrastructure.hrms.zoho_people.employee import ZohoEmployeeRepository
@@ -178,6 +178,35 @@ def test_zoho_client_reports_http_status_and_path_without_query_data() -> None:
             params={"searchText": "private-value"},
         )
     assert "private-value" not in str(exc_info.value)
+    assert exc_info.value.provider_code == "7013"
+    http_client.close()
+
+
+def test_zoho_leave_duplicate_date_is_reported_as_a_conflict() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("getLeaveTypeDetails"):
+            return httpx.Response(
+                200,
+                json={"response": {"status": 0, "result": [{"Name": "Annual Leave", "Id": 7}]}},
+            )
+        if request.url.path.endswith("/leave-tracker/leaves"):
+            return httpx.Response(400, json={"code": "LEAVE_ALREADY_APPLIED_FOR_DATE"})
+        raise AssertionError(f"Unexpected Zoho request: {request.url.path}")
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    leave = ZohoLeaveRepository(client, {"annual": "Annual Leave"})
+    start = date.today() + timedelta(days=7)
+    with pytest.raises(ConflictError, match="already exists") as exc_info:
+        leave.create_request(
+            LeaveRequest(
+                employee_id="E1001",
+                leave_type="annual",
+                start_date=start,
+                end_date=start,
+                requested_days=1,
+            )
+        )
+    assert "Review your leave requests" in str(exc_info.value)
     http_client.close()
 
 

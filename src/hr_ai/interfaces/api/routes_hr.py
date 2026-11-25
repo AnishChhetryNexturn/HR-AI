@@ -11,7 +11,7 @@ from hr_ai.domain.entities.audit import AuditEvent
 from hr_ai.domain.entities.employee import Employee
 from hr_ai.domain.entities.leave import LeaveBalance, LeaveRequest
 from hr_ai.domain.entities.payslip import Payslip
-from hr_ai.domain.errors import NotFoundError
+from hr_ai.domain.errors import ConflictError, NotFoundError
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import AttendancePunchRequest, LeaveSubmissionRequest
 
@@ -139,6 +139,8 @@ def submit_leave_request(
         )
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     container.auditor.record(
         AuditEvent(
             employee_id=employee_id,

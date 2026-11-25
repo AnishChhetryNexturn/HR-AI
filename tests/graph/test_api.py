@@ -1,9 +1,10 @@
 from datetime import date, timedelta
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 
 from hr_ai.container import build_container
-from hr_ai.domain.errors import IntegrationError
+from hr_ai.domain.errors import ConflictError, IntegrationError
 from hr_ai.infrastructure.auth.mock_oauth_login import MockOAuthLogin
 from hr_ai.interfaces.api.main import create_app
 from hr_ai.settings import Settings
@@ -203,6 +204,31 @@ def test_employee_can_submit_confirmed_leave_from_the_web_api() -> None:
     assert response.json()["leave_type"] == "annual"
     assert response.json()["requested_days"] == 1
     assert len(container.leave_repo.get_requests("E1001")) == 2
+
+
+def test_duplicate_zoho_leave_is_returned_as_conflict() -> None:
+    container = build_container()
+    container.leave_repo.create_request = Mock(
+        side_effect=ConflictError(
+            "A leave request already exists for one or more of the selected dates. "
+            "Review your leave requests before submitting again."
+        )
+    )
+    client = TestClient(create_app(container))
+    start = date.today() + timedelta(days=7)
+
+    response = client.post(
+        "/leave/requests",
+        json={
+            "leave_type": "annual",
+            "start_date": start.isoformat(),
+            "end_date": start.isoformat(),
+            "confirmed": True,
+        },
+    )
+
+    assert response.status_code == 409
+    assert "already exists" in response.json()["detail"]
 
 
 def test_employee_can_check_in_and_out_through_the_web_api() -> None:

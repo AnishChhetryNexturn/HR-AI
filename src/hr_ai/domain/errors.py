@@ -9,12 +9,20 @@ class NotFoundError(DomainError):
     """Requested domain record does not exist."""
 
 
+class ConflictError(DomainError):
+    """Requested operation conflicts with existing state."""
+
+
 class RuleConfigurationError(DomainError):
     """Business rules are missing or invalid."""
 
 
 class IntegrationError(DomainError):
     """An external service request failed."""
+
+    def __init__(self, message: str, *, provider_code: str | None = None) -> None:
+        super().__init__(message)
+        self.provider_code = provider_code
 
 
 class ValidationError(DomainError):
