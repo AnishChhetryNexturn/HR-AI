@@ -20,9 +20,16 @@ class RuleConfigurationError(DomainError):
 class IntegrationError(DomainError):
     """An external service request failed."""
 
-    def __init__(self, message: str, *, provider_code: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        provider_code: str | None = None,
+        status_code: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.provider_code = provider_code
+        self.status_code = status_code
 
 
 class ValidationError(DomainError):

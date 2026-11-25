@@ -14,4 +14,6 @@ class GraphState(TypedDict, total=False):
     citations: list[str]
     grounding_passed: bool
     pending_changes: dict[str, str]
+    pending_action: str
+    pending_leave_message: str
     conversation: list[dict[str, str]]

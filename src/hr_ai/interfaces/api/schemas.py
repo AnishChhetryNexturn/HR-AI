@@ -1,9 +1,10 @@
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from hr_ai.domain.entities.attendance import AttendanceLocation
+from hr_ai.domain.entities.leave import HalfDaySession, LeaveDay, LeaveDuration
 
 
 class ChatRequest(BaseModel):
@@ -38,14 +39,44 @@ class AuthStatusResponse(BaseModel):
     payroll_enabled: bool = True
 
 
+class LeaveDaySubmission(BaseModel):
+    """One explicitly selected full- or half-day leave date."""
+
+    leave_date: date
+    duration: Literal["full_day", "half_day"]
+    session: Literal["first_half", "second_half"] | None = None
+
+    def to_domain(self) -> LeaveDay:
+        return LeaveDay(
+            leave_date=self.leave_date,
+            duration=LeaveDuration(self.duration),
+            session=HalfDaySession(self.session) if self.session is not None else None,
+        )
+
+
 class LeaveSubmissionRequest(BaseModel):
-    """A full-day leave application submitted from the employee web app."""
+    """A leave application submitted from the employee web app."""
 
     leave_type: str = Field(min_length=1, max_length=80)
     start_date: date
     end_date: date
     reason: str | None = Field(default=None, max_length=1000)
-    confirmed: bool
+    confirmed: bool = False
+    days: list[LeaveDaySubmission] | None = None
+    expected_days: list[LeaveDaySubmission] | None = None
+
+
+class LeavePreviewResponse(BaseModel):
+    """Chargeable dates and balance shown for employee confirmation."""
+
+    leave_type: str
+    start_date: date
+    end_date: date
+    days: list[LeaveDay]
+    requested_days: float
+    available_days: float
+    eligible: bool
+    reason: str
 
 
 class AttendancePunchRequest(BaseModel):

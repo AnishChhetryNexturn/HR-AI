@@ -11,7 +11,7 @@ FastAPI / CLI
      |
      v
 LangGraph main graph ---- auto-discovered feature subgraphs
-     |                     | welcome | leave | LOP | profile | policy |
+     |                     | welcome | leave | attendance | profile | policy |
      v
 Application guardrails and deterministic domain services
      |
@@ -155,6 +155,9 @@ python -m uvicorn hr_ai.interfaces.api.main:app --reload --app-dir src
 
 The web app and API are available at `http://localhost:8000`; open the root URL
 for the employee dashboard and chat UI, or `/docs` for interactive API docs.
+The test command in the Quickstart assumes the mock test configuration described
+under [Running tests](#running-tests). If local configuration selects Zoho
+adapters, use those test overrides instead.
 For Zoho OAuth, use the same host throughout sign-in: the browser URL, the
 registered redirect URI, and `HR_AI_ZOHO_REDIRECT_URI` must match exactly.
 The default callback is `http://localhost:8000/auth/callback`. If you use
@@ -164,8 +167,8 @@ with Zoho.
 `message`. The default mock
 authenticator uses employee `E1001`. Run `hr-ai-chat` (or
 `python -m hr_ai.interfaces.cli.chat`) for an interactive local session. The
-profile update flow pauses for confirmation before writing the mock HRMS and
-recording an audit event.
+profile, leave, and attendance actions pause for confirmation before writing
+to the configured HRMS adapter.
 
 The default provider is a fake model for an offline demo. For an actual local
 AI model, install Ollama, run `ollama pull gemma3:1b`, and set
@@ -189,18 +192,28 @@ The app exposes authenticated HR resources:
 | `GET /leave/balances` | Configured leave balances |
 | `GET /leave/balance/{leave_type}` | One leave balance |
 | `GET /leave/requests` | Leave requests |
-| `POST /leave/requests` | Submit a confirmed full-day leave application |
+| `GET /leave/requests/{request_id}` | Refresh one employee-owned leave request's status |
+| `POST /leave/requests/preview` | Preview full/half-day dates, calendar adjustments, and balance |
+| `POST /leave/requests` | Submit a previewed, explicitly confirmed leave request |
 | `GET /attendance` | Attendance summary |
 | `GET /attendance/today` | Today's attendance punches |
 | `POST /attendance/check-in` | Submit and verify a GPS-tagged check-in |
 | `POST /attendance/check-out` | Submit and verify a GPS-tagged check-out |
 | `GET /payslip` | Payslip for the configured default period |
 | `GET /payslip/{period}` | Payslip for a selected period |
-| `POST /chat` | Conversational turn or profile-update confirmation |
+| `POST /chat` | HR conversation or confirmation of a leave, attendance, or profile action |
 
 Interactive API documentation is available at `http://localhost:8000/docs`.
 Set `HR_AI_CORS_ORIGINS` to a comma-separated list of browser origins when a
 separate demo frontend calls the API.
+
+The leave page and chat assistant let employees request individual full- or half-day dates and
+select first- or second-half sessions. Earned and casual leave are evaluated
+against the Zoho holiday calendar and weekends; casual leave may include
+non-working dates between requested working days. The app previews the final
+chargeable dates and rechecks them before submission. If the holiday calendar
+or balance changes, review and confirm the updated preview. Submitted requests
+are read back from Zoho to verify their dates and half-day sessions.
 
 ## Common commands
 
@@ -214,6 +227,35 @@ separate demo frontend calls the API.
 | `make run` | Start the local FastAPI server |
 | `make up` / `make down` | Start/stop API and pgvector PostgreSQL with Compose |
 | `make ingest` | Validate policy documents for local retrieval |
+
+## Running tests
+
+The automated suite uses mock HR repositories, mock authentication, in-memory
+services, and a fake LLM. It is not a live Zoho integration test. Local
+`.env` or `config/app.local.yaml` settings can override the default adapters;
+when that happens, set the following overrides in PowerShell from the project
+root, then run the suite:
+
+```powershell
+$env:HR_AI_LLM_PROVIDER = "fake"
+$env:HR_AI_ADAPTERS__EMPLOYEE_REPO = "mock"
+$env:HR_AI_ADAPTERS__LEAVE_REPO = "mock"
+$env:HR_AI_ADAPTERS__ATTENDANCE_REPO = "mock"
+$env:HR_AI_ADAPTERS__PAYROLL_REPO = "mock"
+$env:HR_AI_ADAPTERS__POLICY_RETRIEVER = "in_memory"
+$env:HR_AI_ADAPTERS__AUDITOR = "memory"
+$env:HR_AI_ADAPTERS__ORG_GRAPH = "mock"
+$env:HR_AI_ADAPTERS__AUTH = "mock"
+$env:HR_AI_ADAPTERS__CHECKPOINTER = "memory"
+
+.\.venv\Scripts\python.exe -m pytest
+```
+
+These environment overrides apply only to the current terminal; close it to
+clear them. Run the full automated suite with mocks, not against a production
+Zoho account. To validate Zoho credentials or live behavior, run the app with
+Zoho configured and sign in using a sandbox/test account. The test suite is not
+designed to safely exercise live Zoho writes.
 
 ## Configuration and adapter selection
 
@@ -249,18 +291,18 @@ organization for local testing:
    profile updates, leave reads/creation, and attendance punches. Do not guess
    leave-type mappings.
 4. Start the server and open `http://localhost:8000`; employees sign in through
-   their own Zoho Accounts. The Attendance page requires browser location
-   permission and explicit confirmation for each check-in/out. Leave submission
-   currently supports full-day date ranges only. Do not paste credentials or
-   employee data into chat.
+   their own Zoho Accounts. Attendance check-in/out requires browser location
+   permission and explicit confirmation in the Attendance page or chat.
+   Conversational leave requests show chargeable dates and balance before
+   requiring confirmation. Do not paste credentials or employee data into chat.
 
 The app keeps Zoho tokens and login sessions in process memory; users must sign
 in again after a restart. This is for local demos only, not public hosting.
 There is no Zoho Payroll adapter: selecting Zoho Accounts automatically hides
 the demo payslip and disables LOP analysis to avoid showing mock compensation
-data to real employees. Profile updates require chat confirmation; leave requests
-and attendance punches require explicit web-form confirmation before writes to
-Zoho.
+data to real employees. Profile updates, leave requests, and attendance punches
+require explicit confirmation before writes to Zoho. Attendance punches also
+require current browser location.
 
 Never commit `.env` or paste credentials into chat. `.env.example` contains
 placeholders and safe local defaults; copy it to `.env` and keep real OAuth

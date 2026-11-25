@@ -19,9 +19,48 @@ intents:
       - hello
       - hi
       - good morning
+      - what can you help me with
+      - what can you do
+    direct_examples:
+      - what can you help me with
+      - what can you do
+  leave_request:
+    examples:
+      - apply for leave
+      - request annual leave for these dates
+      - I want to take a half day off
+    direct_examples:
+      - apply for leave
+      - apply my leave
+      - apply my leaves
+      - apply leave
+      - i want to apply for leave
+      - request leave
+      - book leave
+      - submit my leave
+  attendance_action:
+    examples:
+      - check me in
+      - check me out
+      - clock in now
+      - clock out now
+      - start my shift
+      - end my shift
+    direct_examples:
+      - check me in
+      - check in
+      - check in now
+      - clock in now
+      - start my shift
+      - check me out
+      - check out
+      - check out now
+      - clock out now
+      - end my shift
   leave_eligibility:
     examples:
       - am I eligible for leave
+      - am I eligible for 2 days of annual leave
       - check my leave balance for a request
   leave_data:
     examples:

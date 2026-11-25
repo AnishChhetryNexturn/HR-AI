@@ -71,6 +71,8 @@ features:
   welcome: true
   leave_eligibility: true
   leave_data: true
+  leave_request: true
+  attendance_action: true
   lop_analysis: true
   profile_update: true
   policy_qa: true

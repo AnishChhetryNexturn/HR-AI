@@ -35,7 +35,25 @@ def create_app(container: RuntimeContainer | None = None) -> FastAPI:
         exc: IntegrationError,
     ) -> JSONResponse:
         logger.warning("External service request failed: %s", exc)
-        return JSONResponse(status_code=502, content={"detail": str(exc)})
+        if exc.status_code == 403:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": (
+                        "You don't have permission to perform this action in Zoho People. "
+                        "Please contact your administrator."
+                    )
+                },
+            )
+        if exc.status_code == 401:
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Your Zoho authorization has expired. Please sign in again."},
+            )
+        return JSONResponse(
+            status_code=502,
+            content={"detail": "Zoho People could not complete the request. Please try again."},
+        )
 
     cors_origins = [
         origin.strip()

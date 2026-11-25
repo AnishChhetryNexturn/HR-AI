@@ -2,7 +2,7 @@ import json
 from typing import Any
 
 from hr_ai.domain.entities.employee import Employee
-from hr_ai.domain.errors import NotFoundError
+from hr_ai.domain.errors import IntegrationError, NotFoundError
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 
 
@@ -22,6 +22,9 @@ class ZohoEmployeeRepository:
     def get_employee(self, employee_id: str) -> Employee:
         """Find and map one employee using their verified Zoho EmployeeID."""
         record_id, record = self._find_record(employee_id=employee_id)
+        return self._map_employee(employee_id, record_id, record)
+
+    def _map_employee(self, employee_id: str, record_id: str, record: dict[str, Any]) -> Employee:
         fields = self._employee_fields
         attributes = {
             attribute: value
@@ -59,7 +62,20 @@ class ZohoEmployeeRepository:
             data={"recordId": record_id, "inputData": json.dumps(input_data)},
         )
         self._ensure_success(result)
-        return self.get_employee(employee_id)
+        verified_record_id, verified_record = self._find_record(employee_id=employee_id)
+        if verified_record_id != record_id:
+            raise RuntimeError("Zoho returned a different employee after the profile update")
+        mismatches = [
+            field
+            for field, value in changes.items()
+            if self._text(verified_record.get(self._profile_update_fields[field])) != value.strip()
+        ]
+        if mismatches:
+            raise IntegrationError(
+                "Zoho acknowledged the profile update, but saved values could not be verified "
+                f"for: {', '.join(sorted(mismatches))}. Check Zoho before retrying."
+            )
+        return self._map_employee(employee_id, verified_record_id, verified_record)
 
     def _find_record(self, employee_id: str) -> tuple[str, dict[str, Any]]:
         result = self._client.get(

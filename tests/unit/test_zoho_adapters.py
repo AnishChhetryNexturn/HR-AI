@@ -5,8 +5,13 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from hr_ai.domain.entities.leave import LeaveRequest
-from hr_ai.domain.errors import ConflictError, IntegrationError
+from hr_ai.domain.entities.leave import (
+    HalfDaySession,
+    LeaveDay,
+    LeaveDuration,
+    LeaveRequest,
+)
+from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError
 from hr_ai.infrastructure.hrms.zoho_people.attendance import ZohoAttendanceRepository
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 from hr_ai.infrastructure.hrms.zoho_people.employee import ZohoEmployeeRepository
@@ -98,6 +103,25 @@ def test_zoho_employee_reads_and_updates_only_mapped_profile_fields() -> None:
     with pytest.raises(ValueError, match="No Zoho field mapping"):
         repository.update_profile("E1001", {"salary": "100"})
     assert len(requests) == 4
+    http_client.close()
+
+
+def test_zoho_profile_update_fails_when_saved_value_cannot_be_verified() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/updateRecord"):
+            return httpx.Response(200, json={"response": {"status": 0}})
+        return httpx.Response(200, json=_employee_response())
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    repository = ZohoEmployeeRepository(
+        client,
+        {"employee_id": "EmployeeID", "email": "EmailID", "phone": "Mobile"},
+        {"phone": "Mobile"},
+    )
+
+    with pytest.raises(IntegrationError, match="saved values could not be verified"):
+        repository.update_profile("E1001", {"phone": "+1-555-0155"})
+
     http_client.close()
 
 
@@ -210,6 +234,79 @@ def test_zoho_leave_duplicate_date_is_reported_as_a_conflict() -> None:
     http_client.close()
 
 
+def test_zoho_leave_holidays_filters_to_range_and_handles_no_records() -> None:
+    start = date(2026, 11, 23)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/getHolidays"):
+            return httpx.Response(
+                200,
+                json={"response": {"status": 0, "result": [{"Id": "101"}]}},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {
+                    "holiday_id": "101",
+                    "days": {
+                        "23-Nov-2026": {"holiday_count": 1},
+                        "24-Nov-2026": {"holiday_count": 1},
+                    },
+                },
+            },
+        )
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    leave = ZohoLeaveRepository(client, {})
+    assert leave.get_holidays("E1001", start, start) == {start}
+    http_client.close()
+
+    empty_client, empty_http_client = _client(
+        httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                json={"response": {"status": 1, "errors": {"code": 7024}}},
+            )
+        )
+    )
+    assert ZohoLeaveRepository(empty_client, {}).get_holidays("E1001", start, start) == set()
+    empty_http_client.close()
+
+
+def test_zoho_leave_request_status_is_scoped_to_employee() -> None:
+    def response_for(owner_id: str) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "status": "success",
+                "data": {
+                    "leave_id": "123",
+                    "employee": {"zoho_id": owner_id},
+                    "leave_type": {"name": "Annual Leave"},
+                    "from_date": "23-Nov-2026",
+                    "to_date": "23-Nov-2026",
+                    "approval_status": "PENDING",
+                    "days": {"23-Nov-2026": {"leave_count": 1}},
+                },
+            },
+        )
+
+    client, http_client = _client(
+        httpx.MockTransport(lambda _request: response_for("zoho-record-1"))
+    )
+    leave = ZohoLeaveRepository(client, {})
+    assert leave.get_request("E1001", "123").status == "PENDING"
+    http_client.close()
+
+    other_client, other_http_client = _client(
+        httpx.MockTransport(lambda _request: response_for("another-employee"))
+    )
+    with pytest.raises(NotFoundError, match="not found for this employee"):
+        ZohoLeaveRepository(other_client, {}).get_request("E1001", "123")
+    other_http_client.close()
+
+
 def test_zoho_leave_requests_map_returned_records() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         year = date.today().year
@@ -224,10 +321,11 @@ def test_zoho_leave_requests_map_returned_records() -> None:
                     {
                         "leave_type": {"name": "Annual Leave"},
                         "from_date": "2026-10-12",
-                        "to_date": "2026-10-13",
+                        "to_date": "2026-10-14",
                         "days": {
                             "2026-10-12": {"leave_count": 1},
-                            "2026-10-13": {"leave_count": 0.5},
+                            "2026-10-13": {"leave_count": 0.5, "session": 1},
+                            "2026-10-14": {"leave_count": 0},
                         },
                     }
                 ]
@@ -242,8 +340,47 @@ def test_zoho_leave_requests_map_returned_records() -> None:
             employee_id="E1001",
             leave_type="Annual Leave",
             start_date=date(2026, 10, 12),
-            end_date=date(2026, 10, 13),
+            end_date=date(2026, 10, 14),
             requested_days=1.5,
+            days=[
+                LeaveDay(
+                    leave_date=date(2026, 10, 12),
+                    duration=LeaveDuration.FULL_DAY,
+                ),
+                LeaveDay(
+                    leave_date=date(2026, 10, 13),
+                    duration=LeaveDuration.HALF_DAY,
+                    session=HalfDaySession.FIRST_HALF,
+                ),
+            ],
         )
     ]
+    http_client.close()
+
+
+def test_zoho_leave_requests_preserve_unmodeled_durations() -> None:
+    client, http_client = _client(
+        httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "leave_type": {"name": "Annual Leave"},
+                            "from_date": "2026-10-12",
+                            "to_date": "2026-10-13",
+                            "days": {
+                                "2026-10-12": {"leave_count": 1},
+                                "2026-10-13": {"leave_count": 0.25},
+                            },
+                        }
+                    ]
+                },
+            )
+        )
+    )
+    requests = ZohoLeaveRepository(client, {}).get_requests("E1001")
+    assert len(requests) == 1
+    assert requests[0].requested_days == 1.25
+    assert requests[0].days == []
     http_client.close()

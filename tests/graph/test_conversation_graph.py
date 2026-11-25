@@ -1,9 +1,13 @@
+from datetime import date, timedelta
 from pathlib import Path
 
 from langgraph.types import Command
 
+from hr_ai.application.features.attendance_action.tools import current_attendance_time
+from hr_ai.application.features.leave_request.tools import parse_leave_draft
 from hr_ai.application.graph.main_graph import build_main_graph
 from hr_ai.container import build_container
+from hr_ai.domain.entities.attendance import AttendanceLocation
 from hr_ai.domain.entities.policy import PolicyChunk
 from hr_ai.infrastructure.llm.fake_llm import FakeLLM
 from hr_ai.settings import Settings
@@ -135,7 +139,7 @@ def test_policy_answer_with_unrecognized_verdict_is_refused() -> None:
     assert "supported HR topics" in result["response"]
 
 
-def test_all_six_feature_plugins_run_with_mock_data() -> None:
+def test_core_feature_plugins_run_with_mock_data() -> None:
     container = make_container()
     graph = build_main_graph(container)
     queries = (
@@ -220,3 +224,103 @@ def test_disabled_lop_request_explains_missing_payroll_integration() -> None:
     assert result["intent"] == "out_of_scope"
     assert "Zoho Payroll and payslip data are not connected" in result["response"]
     assert container.llm.calls == []
+
+
+def test_welcome_lists_available_actions_without_script_placeholders() -> None:
+    container = make_container()
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": "What can you help me with?"},
+        {"configurable": {"thread_id": "welcome-capabilities"}},
+    )
+
+    assert result["intent"] == "welcome"
+    assert "prepare leave requests and submit them" in result["response"]
+    assert "check-in or check-out" in result["response"]
+    assert "[Employee Name]" not in result["response"]
+    assert "LOP" not in result["response"]
+
+
+def test_leave_eligibility_response_uses_plain_language() -> None:
+    container = make_container()
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": "Am I eligible for 2 days of annual leave?"},
+        {"configurable": {"thread_id": "plain-leave-eligibility"}},
+    )
+
+    assert result["intent"] == "leave_eligibility"
+    assert "enough Earned Leave for 2 day(s)" in result["response"]
+    assert not result["response"].startswith("{")
+
+
+def test_chat_leave_parser_handles_abbreviated_month_ranges() -> None:
+    container = make_container()
+    draft = parse_leave_draft("Apply for annual leave Nov 26-27, 2026", container)
+
+    assert draft.clarification is None
+    assert [day.leave_date for day in draft.days] == [date(2026, 11, 26), date(2026, 11, 27)]
+
+
+def test_chat_leave_request_collects_details_and_requires_confirmation() -> None:
+    container = make_container()
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "chat-leave-request"}}
+    start = date.today() + timedelta(days=7)
+    while start.weekday() >= 5:
+        start += timedelta(days=1)
+
+    first = graph.invoke(
+        {"employee_id": "E1001", "message": "Apply my leave"},
+        config,
+    )
+    assert "leave type and date" in first["response"]
+    assert len(container.leave_repo.get_requests("E1001")) == 1
+
+    second = graph.invoke({"message": f"Annual leave on {start.isoformat()} half day"}, config)
+    assert "first-half" in second["response"]
+
+    graph.invoke({"message": "first half"}, config)
+    snapshot = graph.get_state(config)
+    confirmation = snapshot.tasks[0].interrupts[0].value
+    assert confirmation["kind"] == "leave_request_confirmation"
+    assert confirmation["requested_days"] == 0.5
+    assert len(container.leave_repo.get_requests("E1001")) == 1
+
+    completed = graph.invoke(
+        Command(resume={"approved": True, "expected_days": confirmation["days"]}),
+        config,
+    )
+    assert "submitted for approval" in completed["response"]
+    assert len(container.leave_repo.get_requests("E1001")) == 2
+    assert container.auditor.events[-1].action == "leave_request_submitted"
+
+
+def test_chat_attendance_punches_require_confirmation_and_location() -> None:
+    container = make_container()
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "chat-attendance"}}
+
+    graph.invoke({"employee_id": "E1001", "message": "Check me in"}, config)
+    snapshot = graph.get_state(config)
+    confirmation = snapshot.tasks[0].interrupts[0].value
+    assert confirmation == {"kind": "attendance_confirmation", "punch_type": "check_in"}
+    punch_date = current_attendance_time(container).date()
+    assert container.attendance_repo.get_entries("E1001", punch_date, punch_date) == []
+
+    location = AttendanceLocation(latitude=37.7749, longitude=-122.4194, accuracy=10)
+    checked_in = graph.invoke(
+        Command(resume={"approved": True, "location": location.model_dump()}),
+        config,
+    )
+    assert "checked in" in checked_in["response"]
+    assert "recorded and verified" in checked_in["response"]
+
+    graph.invoke({"message": "Check me out"}, config)
+    snapshot = graph.get_state(config)
+    confirmation = snapshot.tasks[0].interrupts[0].value
+    assert confirmation["punch_type"] == "check_out"
+    checked_out = graph.invoke(
+        Command(resume={"approved": True, "location": location.model_dump()}),
+        config,
+    )
+    assert "checked out" in checked_out["response"]
+    assert container.auditor.events[-1].action == "attendance_check_out"

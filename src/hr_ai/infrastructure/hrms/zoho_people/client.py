@@ -45,6 +45,24 @@ class ZohoPeopleClient:
             raise RuntimeError("Zoho People API returned an invalid response")
         return result
 
+    def get_allowing_api_error_status(
+        self,
+        employee_id: str,
+        path: str,
+        params: dict[str, str] | None = None,
+    ) -> dict[str, object]:
+        """Read endpoints where a documented Zoho error code represents an empty result."""
+        result = self._request(
+            "GET",
+            employee_id,
+            path,
+            params=params,
+            allow_api_error_status=True,
+        )
+        if result is None:
+            raise RuntimeError("Zoho People API returned an invalid response")
+        return result
+
     def post(
         self,
         employee_id: str,
@@ -80,6 +98,7 @@ class ZohoPeopleClient:
         params: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
         allow_non_object_success: bool = False,
+        allow_api_error_status: bool = False,
     ) -> dict[str, object] | None:
         token = self.token_provider.get_access_token(employee_id)
         try:
@@ -99,6 +118,7 @@ class ZohoPeopleClient:
                 f"Zoho People API returned HTTP {exc.response.status_code}{code_hint} "
                 f"for {method} {path}",
                 provider_code=error_code,
+                status_code=exc.response.status_code,
             ) from exc
         except httpx.RequestError as exc:
             raise IntegrationError(
@@ -115,6 +135,8 @@ class ZohoPeopleClient:
         envelope = result.get("response")
         status = envelope.get("status") if isinstance(envelope, dict) else result.get("status")
         if status not in (None, 0, "0", "success"):
+            if allow_api_error_status:
+                return result
             raise RuntimeError("Zoho People rejected the API request")
         return result
 

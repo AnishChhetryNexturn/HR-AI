@@ -43,7 +43,10 @@ class LeaveRepositoryContract:
             end_date=date(2027, 1, 4),
             requested_days=1,
         )
-        assert repository.create_request(request) == request
+        created = repository.create_request(request)
+        assert created.employee_id == request.employee_id
+        assert created.request_id is not None
+        assert repository.get_request("E1001", created.request_id) == created
 
 
 class AttendanceRepositoryContract:

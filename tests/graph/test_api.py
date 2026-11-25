@@ -120,15 +120,19 @@ def test_external_service_failures_return_safe_diagnostics() -> None:
 
         def invoke(self, *_args: object, **_kwargs: object) -> object:
             raise IntegrationError(
-                "Zoho People API returned HTTP 403 for GET /people/api/v3/leave-tracker/leaves"
+                "Zoho People API returned HTTP 403 for GET /people/api/v3/leave-tracker/leaves",
+                status_code=403,
             )
 
     client.app.state.graph = FailingGraph()
     response = client.post("/chat", json={"thread_id": "integration-error", "message": "hello"})
 
-    assert response.status_code == 502
+    assert response.status_code == 403
     assert response.json() == {
-        "detail": ("Zoho People API returned HTTP 403 for GET /people/api/v3/leave-tracker/leaves")
+        "detail": (
+            "You don't have permission to perform this action in Zoho People. "
+            "Please contact your administrator."
+        )
     }
 
 
@@ -229,6 +233,86 @@ def test_duplicate_zoho_leave_is_returned_as_conflict() -> None:
 
     assert response.status_code == 409
     assert "already exists" in response.json()["detail"]
+
+
+def test_leave_preview_and_status_include_chargeable_half_days() -> None:
+    container = build_container()
+    client = TestClient(create_app(container))
+    today = date.today()
+    days_until_friday = (4 - today.weekday()) % 7 or 7
+    friday = today + timedelta(days=days_until_friday)
+    container.leave_repo.get_holidays = Mock(return_value={friday + timedelta(days=3)})
+    tuesday = friday + timedelta(days=4)
+    request = {
+        "leave_type": "personal",
+        "start_date": friday.isoformat(),
+        "end_date": tuesday.isoformat(),
+        "days": [
+            {
+                "leave_date": friday.isoformat(),
+                "duration": "half_day",
+                "session": "first_half",
+            },
+            {"leave_date": tuesday.isoformat(), "duration": "full_day"},
+        ],
+    }
+
+    preview = client.post("/leave/requests/preview", json=request)
+
+    assert preview.status_code == 200
+    preview_body = preview.json()
+    assert preview_body["requested_days"] == 4.5
+    assert [day["leave_date"] for day in preview_body["days"]] == [
+        friday.isoformat(),
+        (friday + timedelta(days=1)).isoformat(),
+        (friday + timedelta(days=2)).isoformat(),
+        (friday + timedelta(days=3)).isoformat(),
+        tuesday.isoformat(),
+    ]
+
+    submitted = client.post(
+        "/leave/requests",
+        json={**request, "expected_days": preview_body["days"], "confirmed": True},
+    )
+    assert submitted.status_code == 201
+    assert submitted.json()["requested_days"] == 4.5
+    status = client.get(f"/leave/requests/{submitted.json()['request_id']}")
+    assert status.status_code == 200
+    assert status.json()["status"] == "SUBMITTED"
+    assert status.json()["days"] == preview_body["days"]
+
+
+def test_leave_submission_requires_reconfirmation_when_holiday_calendar_changes() -> None:
+    container = build_container()
+    monday = date.today() + timedelta(days=(7 - date.today().weekday()) % 7)
+    if monday.weekday() != 0:
+        monday += timedelta(days=(7 - monday.weekday()) % 7)
+    tuesday, wednesday = monday + timedelta(days=1), monday + timedelta(days=2)
+    container.leave_repo.get_holidays = Mock(side_effect=[{tuesday}, set()])
+    client = TestClient(create_app(container))
+    request = {
+        "leave_type": "personal",
+        "start_date": monday.isoformat(),
+        "end_date": wednesday.isoformat(),
+        "days": [
+            {"leave_date": monday.isoformat(), "duration": "full_day"},
+            {"leave_date": wednesday.isoformat(), "duration": "full_day"},
+        ],
+    }
+
+    preview = client.post("/leave/requests/preview", json=request)
+    assert preview.status_code == 200
+    assert [day["leave_date"] for day in preview.json()["days"]] == [
+        monday.isoformat(),
+        tuesday.isoformat(),
+        wednesday.isoformat(),
+    ]
+    submitted = client.post(
+        "/leave/requests",
+        json={**request, "expected_days": preview.json()["days"], "confirmed": True},
+    )
+    assert submitted.status_code == 409
+    assert "calendar changed" in submitted.json()["detail"]
 
 
 def test_employee_can_check_in_and_out_through_the_web_api() -> None:

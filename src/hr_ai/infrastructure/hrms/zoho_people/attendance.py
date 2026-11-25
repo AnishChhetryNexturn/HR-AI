@@ -1,5 +1,5 @@
 from calendar import monthrange
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
 from hr_ai.domain.entities.attendance import (
@@ -131,6 +131,7 @@ class ZohoAttendanceRepository:
             raise ValueError("An open check-in already exists. Check out before checking in.")
         if punch_type == "check_out" and len(open_entries) != 1:
             raise ValueError("Exactly one open check-in is required before checking out.")
+        original_open_entry = open_entries[0] if punch_type == "check_out" else None
 
         punch_field = "checkIn" if punch_type == "check_in" else "checkOut"
         data = {
@@ -157,7 +158,19 @@ class ZohoAttendanceRepository:
                 entry
                 for entry in verified_entries
                 if (timestamp := getattr(entry, expected)) is not None
-                and timestamp.strftime("%Y-%m-%d %H:%M") == punch_time.strftime("%Y-%m-%d %H:%M")
+                and ZohoAttendanceRepository._within_punch_tolerance(timestamp, punch_time)
+                and (
+                    original_open_entry is None
+                    or (
+                        entry.attendance_date == original_open_entry.attendance_date
+                        and entry.check_in is not None
+                        and original_open_entry.check_in is not None
+                        and ZohoAttendanceRepository._same_minute(
+                            entry.check_in,
+                            original_open_entry.check_in,
+                        )
+                    )
+                )
             ),
             None,
         )
@@ -167,6 +180,16 @@ class ZohoAttendanceRepository:
                 "but the attendance entry could not be verified. Check Zoho before retrying."
             )
         return verified
+
+    @staticmethod
+    def _same_minute(first: datetime, second: datetime) -> bool:
+        return first.strftime("%Y-%m-%d %H:%M") == second.strftime("%Y-%m-%d %H:%M")
+
+    @staticmethod
+    def _within_punch_tolerance(saved_time: datetime, punch_time: datetime) -> bool:
+        saved_minute = saved_time.replace(second=0, microsecond=0, tzinfo=None)
+        submitted_minute = punch_time.replace(second=0, microsecond=0, tzinfo=None)
+        return abs(saved_minute - submitted_minute) <= timedelta(minutes=1)
 
     @staticmethod
     def _parse_punch(value: Any) -> datetime | None:

@@ -1,8 +1,15 @@
 import json
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from hr_ai.domain.entities.leave import LeaveBalance, LeaveRequest
+from hr_ai.domain.entities.leave import (
+    HalfDaySession,
+    LeaveBalance,
+    LeaveDay,
+    LeaveDuration,
+    LeaveRequest,
+)
 from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 
@@ -68,6 +75,89 @@ class ZohoLeaveRepository:
             if (request := self._map_request(employee_id, record)) is not None
         ]
 
+    def get_request(self, employee_id: str, request_id: str) -> LeaveRequest:
+        """Return one leave request only when Zoho confirms it belongs to the employee."""
+        if not request_id.isascii() or not request_id.isdecimal():
+            raise ValueError("Zoho leave request ID must contain digits only.")
+        try:
+            record = self._get_saved_leave_record(employee_id, request_id)
+        except IntegrationError as exc:
+            if exc.status_code == 404:
+                raise NotFoundError("Leave request was not found for this employee.") from exc
+            raise
+        employee_record_id = self._client.token_provider.get_employee_record_id(employee_id)
+        owner = record.get("employee")
+        if not isinstance(owner, dict) or str(owner.get("zoho_id", "")) != employee_record_id:
+            raise NotFoundError("Leave request was not found for this employee.")
+        request = self._map_request(employee_id, record)
+        if request is None:
+            raise RuntimeError("Zoho returned an invalid leave request")
+        return request
+
+    def get_holidays(self, employee_id: str, start_date: date, end_date: date) -> set[date]:
+        """Return full-day public holidays in the requested interval."""
+        if start_date > end_date:
+            raise ValueError("Start date cannot be after end date.")
+        result = self._client.get_allowing_api_error_status(
+            employee_id,
+            "/people/api/leave/getHolidays",
+            params={"userId": employee_id},
+        )
+        response = result.get("response")
+        if not isinstance(response, dict):
+            raise IntegrationError("Zoho returned an invalid holiday calendar")
+        status = response.get("status")
+        errors = response.get("errors")
+        error_code = errors.get("code") if isinstance(errors, dict) else None
+        if str(status) == "1" and str(error_code) == "7024":
+            return set()
+        records = response.get("result")
+        if str(status) not in {"0", "success"} or not isinstance(records, list):
+            raise IntegrationError(
+                "Zoho could not provide the employee's holiday calendar",
+                provider_code=str(error_code) if error_code is not None else None,
+            )
+
+        holidays: set[date] = set()
+        for item in records:
+            if not isinstance(item, dict):
+                raise IntegrationError("Zoho returned an invalid holiday record")
+            holiday_id = str(item.get("Id", ""))
+            if not holiday_id.isascii() or not holiday_id.isdecimal():
+                raise IntegrationError("Zoho returned an invalid holiday ID")
+            holiday_result = self._client.get(
+                employee_id,
+                f"/api/v3/leave-tracker/holidays/{holiday_id}",
+            )
+            if holiday_result.get("status") != "success":
+                raise IntegrationError("Zoho holiday lookup failed")
+            holiday_data = holiday_result.get("data")
+            if (
+                not isinstance(holiday_data, dict)
+                or str(holiday_data.get("holiday_id", "")) != holiday_id
+            ):
+                raise IntegrationError("Zoho returned a mismatched holiday record")
+            if holiday_data.get("is_restricted_holiday") in (1, "1", True):
+                continue
+            days = holiday_data.get("days")
+            if not isinstance(days, dict):
+                raise IntegrationError("Zoho returned an invalid holiday date list")
+            for value, details in days.items():
+                if not isinstance(details, dict):
+                    raise IntegrationError("Zoho returned invalid holiday details")
+                try:
+                    holiday_date = self._date(str(value))
+                    count = Decimal(str(details["holiday_count"]))
+                except (KeyError, InvalidOperation, TypeError, ValueError) as exc:
+                    raise IntegrationError("Zoho returned invalid holiday details") from exc
+                if start_date <= holiday_date <= end_date:
+                    if count != Decimal("1"):
+                        raise IntegrationError(
+                            "Zoho returned a partial holiday that cannot be evaluated."
+                        )
+                    holidays.add(holiday_date)
+        return holidays
+
     def create_request(self, request: LeaveRequest) -> LeaveRequest:
         """Create a Zoho leave request for an already-approved domain request."""
         if request.start_date > request.end_date:
@@ -95,13 +185,21 @@ class ZohoLeaveRepository:
         if leave_type_id is None:
             raise NotFoundError(f"Zoho leave type for {request.leave_type!r} was not found")
         record_id = self._client.token_provider.get_employee_record_id(request.employee_id)
-        days = {
-            date.fromordinal(day).strftime("%d-%b-%Y"): {"leave_count": 1}
-            for day in range(
-                request.start_date.toordinal(),
-                request.end_date.toordinal() + 1,
-            )
-        }
+        requested_days = request.days or [
+            LeaveDay(leave_date=date.fromordinal(day), duration=LeaveDuration.FULL_DAY)
+            for day in range(request.start_date.toordinal(), request.end_date.toordinal() + 1)
+        ]
+        sessions = {HalfDaySession.FIRST_HALF: 1, HalfDaySession.SECOND_HALF: 2}
+        days: dict[str, dict[str, int | float]] = {}
+        for leave_day in requested_days:
+            details: dict[str, int | float] = {
+                "leave_count": 0.5 if leave_day.duration == LeaveDuration.HALF_DAY else 1
+            }
+            if leave_day.duration == LeaveDuration.HALF_DAY:
+                if leave_day.session is None:
+                    raise ValueError("A half-day leave request must specify a session.")
+                details["session"] = sessions[leave_day.session]
+            days[leave_day.leave_date.strftime("%d-%b-%Y")] = details
         data = {
             "employee_zoho_id": record_id,
             "leave_type_id": leave_type_id,
@@ -130,12 +228,21 @@ class ZohoLeaveRepository:
         response_data = result.get("data")
         if not isinstance(response_data, dict) or response_data.get("id") is None:
             raise RuntimeError("Zoho did not return the submitted leave request ID")
-        return request.model_copy(
-            update={
-                "request_id": str(response_data["id"]),
-                "status": "SUBMITTED",
-            }
-        )
+        try:
+            submitted = self.get_request(request.employee_id, str(response_data["id"]))
+        except NotFoundError as exc:
+            raise RuntimeError(
+                "Zoho accepted the leave request, but its saved details could not be verified. "
+                "Check Zoho before retrying."
+            ) from exc
+        if sorted(submitted.days, key=lambda day: day.leave_date) != sorted(
+            requested_days, key=lambda day: day.leave_date
+        ):
+            raise RuntimeError(
+                "Zoho accepted the leave request, but its saved dates or half-day sessions "
+                "did not match the confirmed request. Check Zoho before retrying."
+            )
+        return submitted
 
     @staticmethod
     def _map_request(employee_id: str, record: dict[str, Any]) -> LeaveRequest | None:
@@ -147,13 +254,49 @@ class ZohoLeaveRepository:
         if not isinstance(name, str) or not isinstance(start, str) or not isinstance(end, str):
             return None
         requested_days: float | None = None
+        mapped_days: list[LeaveDay] = []
         if isinstance(days, dict):
-            counts = [
-                float(item["leave_count"])
-                for item in days.values()
-                if isinstance(item, dict) and item.get("leave_count") is not None
-            ]
-            requested_days = sum(counts) if counts else None
+            total_days = Decimal("0")
+            all_days_representable = True
+            for day_text, details in days.items():
+                if not isinstance(details, dict):
+                    raise RuntimeError("Zoho returned invalid saved leave day details")
+                try:
+                    leave_date = ZohoLeaveRepository._date(str(day_text))
+                    count = Decimal(str(details["leave_count"]))
+                    if not count.is_finite() or count < 0:
+                        raise ValueError("Zoho returned an invalid leave duration")
+                    total_days += count
+                    if count == Decimal("0"):
+                        continue
+                    if count == Decimal("1"):
+                        mapped_days.append(
+                            LeaveDay(leave_date=leave_date, duration=LeaveDuration.FULL_DAY)
+                        )
+                    elif count == Decimal("0.5"):
+                        session_value = details.get("session", details.get("Session"))
+                        session_map = {
+                            "1": HalfDaySession.FIRST_HALF,
+                            "2": HalfDaySession.SECOND_HALF,
+                        }
+                        session = session_map.get(str(session_value))
+                        if session is None:
+                            all_days_representable = False
+                        else:
+                            mapped_days.append(
+                                LeaveDay(
+                                    leave_date=leave_date,
+                                    duration=LeaveDuration.HALF_DAY,
+                                    session=session,
+                                )
+                            )
+                    else:
+                        all_days_representable = False
+                except (InvalidOperation, KeyError, TypeError, ValueError) as exc:
+                    raise RuntimeError("Zoho returned invalid saved leave day details") from exc
+            requested_days = float(total_days)
+            if not all_days_representable:
+                mapped_days = []
         if requested_days is None:
             duration = (ZohoLeaveRepository._date(end) - ZohoLeaveRepository._date(start)).days + 1
             requested_days = float(duration)
@@ -163,6 +306,7 @@ class ZohoLeaveRepository:
             start_date=ZohoLeaveRepository._date(start),
             end_date=ZohoLeaveRepository._date(end),
             requested_days=requested_days,
+            days=mapped_days,
             request_id=(
                 str(record.get("id") or record.get("leave_id"))
                 if record.get("id") or record.get("leave_id")
@@ -182,3 +326,17 @@ class ZohoLeaveRepository:
             return date.fromisoformat(value)
         except ValueError:
             return datetime.strptime(value, "%d-%b-%Y").date()
+
+    def _get_saved_leave_record(self, employee_id: str, request_id: str) -> dict[str, Any]:
+        response = self._client.get(
+            employee_id,
+            f"/people/api/v3/leave-tracker/leaves/{request_id}",
+        )
+        if response.get("status") != "success":
+            raise RuntimeError("Zoho did not return the saved leave request")
+        record = response.get("data")
+        if not isinstance(record, dict):
+            raise RuntimeError("Zoho returned an invalid saved leave request")
+        if str(record.get("leave_id", "")) != request_id:
+            raise NotFoundError("Leave request was not found for this employee")
+        return record

@@ -153,9 +153,20 @@
       .form-field textarea { min-height: 78px; resize: vertical; }
       .confirmation-check { display: flex; align-items: flex-start; gap: 8px; margin-top: 13px; color: #647069; font-size: 10px; line-height: 1.5; }
       .confirmation-check input { margin-top: 1px; accent-color: var(--green); }
+      .leave-day-list { display: grid; gap: 8px; margin-top: 12px; }
+      .leave-day-row { display: grid; grid-template-columns: minmax(110px, 1fr) repeat(2, minmax(130px, 1fr)) auto; align-items: end; gap: 9px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; }
+      .leave-day-row .form-field { min-width: 0; }
+      .leave-date-label { align-self: center; font-size: 11px; font-weight: 700; }
+      .leave-review { margin-top: 14px; padding: 13px; border-radius: 9px; background: #f6f8f6; font-size: 11px; line-height: 1.6; }
+      .leave-review[hidden] { display: none; }
+      .leave-day-row button { padding: 8px; border: 0; border-radius: 7px; color: #5d6862; background: #e9edea; }
       .punch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
       .punch-actions .action-button { margin: 0; padding: 10px 14px; font-size: 11px; }
-      @media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
+      @media (max-width: 640px) {
+        .form-grid { grid-template-columns: 1fr; }
+        .leave-day-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+        .leave-date-label { grid-column: 1 / -1; }
+      }
       .empty { padding: 20px 0; color: var(--muted); font-size: 11px; text-align: center; }
       .notice { position: fixed; right: 24px; bottom: 24px; z-index: 10; max-width: 360px; padding: 12px 16px; border-radius: 10px; color: white; background: #263a30; box-shadow: var(--shadow); font-size: 12px; }
       .notice.error { background: #8b3838; }
@@ -227,7 +238,7 @@
       </main>
     </div>
     <script>
-      const state = { page: "overview", profile: null, balances: [], requests: [], attendance: null, dailyEntries: [], payslip: null, payrollEnabled: true, authRequired: false, busy: false };
+      const state = { page: "overview", profile: null, balances: [], requests: [], attendance: null, dailyEntries: [], payslip: null, payrollEnabled: true, authRequired: false, busy: false, leaveSelections: [], leavePreview: null };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
         days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -322,22 +333,138 @@
       function renderLeave() {
         const rows = state.balances.map((item) => `<tr><td>${safe(item.leave_type)}</td><td>${safe(item.available_days)}</td><td>${safe(item.used_days)}</td><td>${Number(item.available_days || 0) + Number(item.used_days || 0)}</td></tr>`).join("");
         const options = state.balances.map((item) => `<option value="${safe(item.leave_type)}">${safe(item.leave_type)}</option>`).join("");
-        const requests = state.requests.map((item) => `<div class="request-row"><div><div class="request-type">${safe(item.leave_type)} leave · ${safe(item.requested_days)} days</div><div class="request-dates">${safe(item.start_date)} – ${safe(item.end_date)}${item.request_id ? ` · Ref ${safe(item.request_id)}` : ""}</div></div><span class="status-tag">${safe(item.status || "On record")}</span></div>`).join("") || '<div class="empty">No leave requests on record.</div>';
-        return `${pageHeading("Time away", "Leave", "Check your balances, review requests, or submit a full-day leave application.")}
+        const requests = state.requests.map((item) => `<div class="request-row"><div><div class="request-type">${safe(item.leave_type)} leave · ${safe(item.requested_days)} days</div><div class="request-dates">${safe(item.start_date)} – ${safe(item.end_date)}${item.request_id ? ` · Ref ${safe(item.request_id)}` : ""}</div>${item.request_id ? `<button class="action-button secondary" type="button" data-refresh-leave="${safe(item.request_id)}">Refresh status</button>` : ""}</div><span class="status-tag">${safe(item.status || "On record")}</span></div>`).join("") || '<div class="empty">No leave requests on record.</div>';
+        const leaveDays = state.leaveSelections.map((day) => leaveDayEditorHTML(day)).join("");
+        return `${pageHeading("Time away", "Leave", "Check balances, select full or half days, and review the chargeable dates before submitting.")}
           <article class="card">${cardHead("Leave balances", "Available and used days by category")}<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Leave type</th><th>Available</th><th>Used</th><th>Total recorded</th></tr></thead><tbody>${rows || '<tr><td colspan="4">No leave balances available.</td></tr>'}</tbody></table></div></article>
-          <article class="card recent-card">${cardHead("Apply for leave", "Each calendar date counts as a full day; requests are checked against your available balance and sent to HR for approval.")}
+          <article class="card recent-card">${cardHead("Apply for leave", "Choose dates individually; weekends and applicable holidays are checked against your leave type.")}
             ${options ? `<form id="leave-form">
               <div class="form-grid">
-                <label class="form-field">Leave type<select name="leave_type" required>${options}</select></label>
-                <label class="form-field">Reason (optional)<input name="reason" maxlength="1000" autocomplete="off"></label>
-                <label class="form-field">From<input name="start_date" type="date" required></label>
-                <label class="form-field">To<input name="end_date" type="date" required></label>
+                <label class="form-field">Leave type<select name="leave_type" id="leave-type" required>${options}</select></label>
+                <label class="form-field">Reason (optional)<input name="reason" id="leave-reason" maxlength="1000" autocomplete="off"></label>
+                <label class="form-field">Add a date<input name="leave_date" id="leave-date" type="date"></label>
+                <div><button class="action-button secondary" id="add-leave-date" type="button">Add selected date</button></div>
               </div>
-              <label class="confirmation-check"><input name="confirmed" type="checkbox" required><span>I confirm these dates and authorize submission of this leave request to Zoho People.</span></label>
-              <button class="action-button" type="submit">Submit leave request</button>
+              <div class="leave-day-list" id="leave-day-picker">${leaveDays || '<div class="empty">Add one or more dates to begin.</div>'}</div>
+              <button class="action-button" id="preview-leave" type="button">Preview chargeable dates</button>
+              <div class="leave-review" id="leave-review" hidden></div>
             </form>` : '<div class="empty">No configured leave categories are available.</div>'}
           </article>
           <article class="card recent-card">${cardHead("Leave requests", "Requests associated with your account")}<div class="request-list">${requests}</div></article>`;
+      }
+      function leaveDayEditorHTML(day) {
+        const halfDay = day.duration === "half_day";
+        const dateLabel = safe(day.leave_date);
+        return `<div class="leave-day-row" data-leave-date="${dateLabel}">
+          <span class="leave-date-label">${dateLabel}</span>
+          <label class="form-field">Duration<select data-leave-duration aria-label="Duration for ${dateLabel}">
+            <option value="full_day" ${halfDay ? "" : "selected"}>Full day</option>
+            <option value="half_day" ${halfDay ? "selected" : ""}>Half day</option>
+          </select></label>
+          <label class="form-field" data-session-wrap ${halfDay ? "" : "hidden"}>Session<select data-leave-session aria-label="Session for ${dateLabel}" ${halfDay ? "required" : "disabled"}>
+            <option value="first_half" ${day.session === "first_half" ? "selected" : ""}>First half</option>
+            <option value="second_half" ${day.session === "second_half" ? "selected" : ""}>Second half</option>
+          </select></label>
+          <button type="button" data-remove-leave-date="${dateLabel}" aria-label="Remove ${dateLabel}">Remove</button>
+        </div>`;
+      }
+      function renderLeaveDayPicker() {
+        const picker = document.getElementById("leave-day-picker");
+        if (!picker) return;
+        picker.innerHTML = state.leaveSelections.length
+          ? state.leaveSelections.map(leaveDayEditorHTML).join("")
+          : '<div class="empty">Add one or more dates to begin.</div>';
+      }
+      function clearLeavePreview() {
+        state.leavePreview = null;
+        const review = document.getElementById("leave-review");
+        if (review) {
+          review.hidden = true;
+          review.innerHTML = "";
+        }
+      }
+      function buildLeaveDraft(form) {
+        if (!state.leaveSelections.length) throw new Error("Add at least one leave date.");
+        const days = [...state.leaveSelections].sort((a, b) => a.leave_date.localeCompare(b.leave_date));
+        const formData = new FormData(form);
+        return {
+          leave_type: formData.get("leave_type"),
+          start_date: days[0].leave_date,
+          end_date: days[days.length - 1].leave_date,
+          reason: formData.get("reason"),
+          days
+        };
+      }
+      function showLeavePreview(preview) {
+        const review = document.getElementById("leave-review");
+        if (!review) return;
+        const chargedDates = preview.days.map((day) => {
+          const duration = day.duration === "half_day"
+            ? `Half day · ${day.session === "first_half" ? "first" : "second"} half`
+            : "Full day";
+          return `<div class="request-row"><span>${safe(day.leave_date)} · ${safe(duration)}</span></div>`;
+        }).join("");
+        const eligibility = preview.eligible
+          ? `<label class="confirmation-check"><input name="confirmed" type="checkbox" required><span>I confirm these chargeable dates and authorize submission to Zoho People for approval.</span></label><button class="action-button" id="submit-leave" type="submit">Submit confirmed request</button>`
+          : `<p role="alert">${safe(preview.reason)}</p>`;
+        review.innerHTML = `<strong>${preview.eligible ? "Review before submitting" : "Unable to submit this request"}</strong>
+          <p>${safe(preview.requested_days)} day(s) requested · ${safe(preview.available_days)} day(s) available</p>
+          <div class="request-list">${chargedDates}</div>${eligibility}`;
+        review.hidden = false;
+      }
+      async function previewLeave(button) {
+        const form = document.getElementById("leave-form");
+        if (!form) return;
+        button.disabled = true;
+        try {
+          const preview = await api("/leave/requests/preview", {
+            method: "POST",
+            body: JSON.stringify({ ...buildLeaveDraft(form), confirmed: false })
+          });
+          state.leavePreview = preview;
+          showLeavePreview(preview);
+        } catch (error) {
+          showNotice(error.message, true);
+        } finally {
+          button.disabled = false;
+        }
+      }
+      async function submitLeave(form, button) {
+        if (!state.leavePreview) {
+          showNotice("Preview the chargeable dates before submitting.", true);
+          return;
+        }
+        button.disabled = true;
+        try {
+          await api("/leave/requests", {
+            method: "POST",
+            body: JSON.stringify({
+              ...buildLeaveDraft(form),
+              expected_days: state.leavePreview.days,
+              confirmed: new FormData(form).get("confirmed") === "on"
+            })
+          });
+          state.leaveSelections = [];
+          clearLeavePreview();
+          await refreshHrData();
+          showNotice("Leave request submitted to HR for approval.");
+        } catch (error) {
+          button.disabled = false;
+          if (error.status === 409) clearLeavePreview();
+          showNotice(error.message, true);
+        }
+      }
+      async function refreshLeaveStatus(requestId, button) {
+        button.disabled = true;
+        try {
+          const updated = await api(`/leave/requests/${encodeURIComponent(requestId)}`);
+          state.requests = state.requests.map((item) => item.request_id === requestId ? updated : item);
+          renderPage();
+          showNotice("Leave request status refreshed.");
+        } catch (error) {
+          button.disabled = false;
+          showNotice(error.message, true);
+        }
       }
       function renderAttendance() {
         const record = state.attendance || {};
@@ -364,11 +491,11 @@
           </article>`;
       }
       function renderChat() {
-        const chatMessages = chatHistory.length ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${safe(item.text)}${item.citations?.length ? `<div class="message-note">Sources: ${item.citations.map(safe).join(", ")}</div>` : ""}</div>`).join("") : `<div class="message assistant">Hi ${safe((state.profile?.name || "there").split(" ")[0])}! I'm your HR assistant. Ask me about leave, policies, attendance, or your profile.</div>`;
+        const chatMessages = chatHistory.length ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${safe(item.text)}${item.citations?.length ? `<div class="message-note">Sources: ${item.citations.map(safe).join(", ")}</div>` : ""}</div>`).join("") : `<div class="message assistant">Hi ${safe((state.profile?.name || "there").split(" ")[0])}! I can answer policy questions, check leave balances, help submit leave requests, update your profile with your confirmation, and help with check-in or check-out using your location. What would you like to do?</div>`;
         return `${pageHeading("Here to help", "AI Assistant", "Ask a question in plain language. Profile changes will always ask for your confirmation first.")}
           <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">People Assistant</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> ${state.authRequired ? "Connected · Zoho People" : "Available · Demo mode"}</div></div></div>
             <div class="chat-log" id="chat-log">${chatMessages}</div>
-            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="What is the medical leave policy?">Medical leave policy</button><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button>${state.payrollEnabled ? '<button type="button" class="suggestion" data-prompt="Explain my LOP">Explain my LOP</button>' : ""}</div>
+            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="What is the medical leave policy?">Medical leave policy</button><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Apply my leave">Apply for leave</button><button type="button" class="suggestion" data-prompt="Check me in">Check in</button><button type="button" class="suggestion" data-prompt="Check me out">Check out</button>${state.payrollEnabled ? '<button type="button" class="suggestion" data-prompt="Explain my LOP">Explain my LOP</button>' : ""}</div>
             <form class="chat-form" id="chat-form"><input id="chat-input" autocomplete="off" placeholder="Ask your HR assistant…" aria-label="Message"><button class="send-button" id="send-button" aria-label="Send message"><svg viewBox="0 0 24 24" fill="none"><path d="m4 4 16 8-16 8 3-8-3-8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></form></section>
             <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="What is the medical leave policy?">What is the medical leave policy?</button><button type="button" class="prompt-item" data-prompt="How much annual leave do I have?">How much annual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button>${state.payrollEnabled ? '<button type="button" class="prompt-item" data-prompt="Explain my LOP for this month">Explain my LOP</button>' : ""}</div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
       }
@@ -393,11 +520,63 @@
         }
         const leaveForm = document.getElementById("leave-form");
         if (leaveForm) {
+          renderLeaveDayPicker();
+          if (state.leavePreview) showLeavePreview(state.leavePreview);
+          leaveForm.querySelector("#add-leave-date").addEventListener("click", () => {
+            const input = leaveForm.querySelector("#leave-date");
+            if (!input.value) {
+              showNotice("Choose a date to add.", true);
+              return;
+            }
+            if (state.leaveSelections.some((day) => day.leave_date === input.value)) {
+              showNotice("That date is already in your request.", true);
+              return;
+            }
+            state.leaveSelections.push({
+              leave_date: input.value,
+              duration: "full_day",
+              session: null
+            });
+            state.leaveSelections.sort((a, b) => a.leave_date.localeCompare(b.leave_date));
+            clearLeavePreview();
+            input.value = "";
+            renderLeaveDayPicker();
+          });
+          leaveForm.querySelector("#leave-day-picker").addEventListener("change", (event) => {
+            const target = event.target;
+            const row = target.closest("[data-leave-date]");
+            if (!row) return;
+            const selection = state.leaveSelections.find((day) => day.leave_date === row.dataset.leaveDate);
+            if (!selection) return;
+            if (target.matches("[data-leave-duration]")) {
+              selection.duration = target.value;
+              selection.session = target.value === "half_day" ? "first_half" : null;
+            } else if (target.matches("[data-leave-session]")) {
+              selection.session = target.value;
+            }
+            clearLeavePreview();
+            renderLeaveDayPicker();
+          });
+          leaveForm.querySelector("#leave-day-picker").addEventListener("click", (event) => {
+            const button = event.target.closest("[data-remove-leave-date]");
+            if (!button) return;
+            state.leaveSelections = state.leaveSelections.filter((day) => day.leave_date !== button.dataset.removeLeaveDate);
+            clearLeavePreview();
+            renderLeaveDayPicker();
+          });
+          leaveForm.querySelector("#leave-type").addEventListener("change", clearLeavePreview);
+          leaveForm.querySelector("#preview-leave").addEventListener("click", (event) => {
+            clearLeavePreview();
+            previewLeave(event.currentTarget);
+          });
           leaveForm.addEventListener("submit", (event) => {
             event.preventDefault();
-            submitLeave(new FormData(leaveForm), leaveForm.querySelector('button[type="submit"]'));
+            submitLeave(leaveForm, event.submitter || leaveForm.querySelector("#submit-leave"));
           });
         }
+        content.querySelectorAll("[data-refresh-leave]").forEach((button) => {
+          button.addEventListener("click", () => refreshLeaveStatus(button.dataset.refreshLeave, button));
+        });
         content.querySelectorAll("[data-punch]").forEach((button) => {
           button.addEventListener("click", () => submitPunch(button.dataset.punch, button));
         });
@@ -444,35 +623,86 @@
         const log = document.getElementById("chat-log");
         const box = document.createElement("div");
         box.className = "message assistant";
-        const changes = interrupt.changes && typeof interrupt.changes === "object"
-          ? Object.entries(interrupt.changes).map(([key, value]) => `${key.replaceAll("_", " ")}: ${value}`).join("\n")
-          : "Review the proposed change.";
         const message = document.createElement("div");
-        message.textContent = `Please confirm this profile update:\n${changes}`;
+        let approvalText = "Confirm";
+        let resumePayload = { approved: true };
+        if (interrupt.kind === "profile_update_confirmation") {
+          const changes = interrupt.changes && typeof interrupt.changes === "object"
+            ? Object.entries(interrupt.changes).map(([key, value]) => `${key.replaceAll("_", " ")}: ${value}`).join("\n")
+            : "Review the proposed change.";
+          message.textContent = `Please confirm this profile update:\n${changes}`;
+          approvalText = "Confirm update";
+        } else if (interrupt.kind === "leave_request_confirmation") {
+          const selectedDays = (interrupt.days || []).map((day) => {
+            const duration = day.duration === "half_day"
+              ? `Half day · ${day.session === "first_half" ? "first" : "second"} half`
+              : "Full day";
+            return `${day.leave_date}: ${duration}`;
+          }).join("\n");
+          message.textContent = `Submit ${interrupt.leave_type} for ${interrupt.requested_days} day(s)?\nAvailable: ${interrupt.available_days} day(s)\n${selectedDays}`;
+          approvalText = "Submit leave request";
+          resumePayload.expected_days = interrupt.days || [];
+        } else if (interrupt.kind === "attendance_confirmation") {
+          const action = interrupt.punch_type === "check_in" ? "check in" : "check out";
+          message.textContent = `Confirm ${action}? Your browser will request your current location and send it with the attendance punch.`;
+          approvalText = `Confirm ${action} and share location`;
+        } else {
+          message.textContent = "Review and confirm this requested change.";
+        }
         const approve = document.createElement("button");
         approve.className = "action-button";
-        approve.textContent = "Confirm update";
-        approve.addEventListener("click", () => resumeChat({ approved: true }, box));
+        approve.textContent = approvalText;
+        approve.addEventListener("click", () => resumeChat(resumePayload, box, interrupt));
         const decline = document.createElement("button");
         decline.className = "action-button secondary";
         decline.textContent = "Cancel";
-        decline.addEventListener("click", () => resumeChat({ approved: false }, box));
+        decline.addEventListener("click", () => resumeChat({ approved: false }, box, interrupt));
         box.append(message, approve, decline);
         log.append(box);
         log.scrollTop = log.scrollHeight;
       }
-      async function resumeChat(payload, confirmationBox) {
+      async function resumeChat(payload, confirmationBox, interrupt) {
         if (state.busy) return;
         state.busy = true;
+        let resumeRequested = false;
         confirmationBox.querySelectorAll("button").forEach((button) => { button.disabled = true; });
         try {
+          if (payload.approved && interrupt.kind === "attendance_confirmation") {
+            if (!navigator.geolocation) throw new Error("This browser does not support location access.");
+            const position = await new Promise((resolve, reject) => {
+              navigator.geolocation.getCurrentPosition(resolve, reject, {
+                enableHighAccuracy: true,
+                maximumAge: 0,
+                timeout: 15000
+              });
+            });
+            const { latitude, longitude, accuracy, altitude } = position.coords;
+            payload.location = { latitude, longitude, accuracy, altitude };
+          }
+          resumeRequested = true;
           const result = await api("/chat", { method: "POST", body: JSON.stringify({ thread_id: threadId, resume_payload: payload }) });
+          resumeRequested = false;
           confirmationBox.remove();
           appendMessage("assistant", result.response || (payload.approved ? "Update confirmed." : "Update cancelled."));
-          showNotice(payload.approved ? "Profile update confirmed." : "No changes made.");
-          await refreshProfile();
+          showNotice(payload.approved ? "Confirmed action completed." : "No changes made.");
+          if (interrupt.kind === "leave_request_confirmation" || interrupt.kind === "attendance_confirmation") {
+            await refreshHrData();
+          } else {
+            await refreshProfile();
+          }
         } catch (error) {
-          confirmationBox.querySelectorAll("button").forEach((button) => { button.disabled = false; });
+          if (resumeRequested) {
+            confirmationBox.remove();
+            const actionConfirmation = interrupt.kind === "leave_request_confirmation"
+              || interrupt.kind === "attendance_confirmation";
+            const hasActionableStatus = [400, 401, 403, 409, 422].includes(error.status);
+            const detail = actionConfirmation && !hasActionableStatus
+              ? `${error.message} Check Zoho People before retrying.`
+              : error.message;
+            appendMessage("assistant", detail);
+          } else if (confirmationBox.isConnected) {
+            confirmationBox.querySelectorAll("button").forEach((button) => { button.disabled = false; });
+          }
           showNotice(error.message, true);
         } finally { state.busy = false; }
       }
@@ -487,26 +717,6 @@
         Object.assign(state, { profile, balances, requests, attendance, dailyEntries });
         updateHeader();
         renderPage();
-      }
-      async function submitLeave(formData, button) {
-        button.disabled = true;
-        try {
-          await api("/leave/requests", {
-            method: "POST",
-            body: JSON.stringify({
-              leave_type: formData.get("leave_type"),
-              start_date: formData.get("start_date"),
-              end_date: formData.get("end_date"),
-              reason: formData.get("reason"),
-              confirmed: formData.get("confirmed") === "on"
-            })
-          });
-          await refreshHrData();
-          showNotice("Leave request submitted to HR for approval.");
-        } catch (error) {
-          button.disabled = false;
-          showNotice(error.message, true);
-        }
       }
       async function submitPunch(action, button) {
         if (!navigator.geolocation) {
@@ -561,13 +771,15 @@
           if (result.response) appendMessage("assistant", result.response, result.citations || []);
           if (result.interrupts?.length) {
             if (state.page !== "assistant") changePage("assistant");
-            if (!result.response) appendMessage("assistant", "I’ve prepared that profile change for your review.");
             result.interrupts.forEach(addConfirmation);
           }
           if (!result.response && !result.interrupts?.length) appendMessage("assistant", "I couldn't prepare a response. Please try again.");
         } catch (error) {
           waiting.remove();
-          appendMessage("assistant", `I couldn't complete that request: ${error.message}`);
+          const detail = error.status === 401 || error.status === 403
+            ? error.message
+            : `I couldn't complete that request: ${error.message}`;
+          appendMessage("assistant", detail);
           showNotice(error.message, true);
         } finally {
           state.busy = false;

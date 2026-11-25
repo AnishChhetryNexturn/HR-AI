@@ -1,12 +1,17 @@
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 import httpx
 
 from hr_ai.domain.entities.attendance import AttendanceLocation
-from hr_ai.domain.entities.leave import LeaveRequest
+from hr_ai.domain.entities.leave import (
+    HalfDaySession,
+    LeaveDay,
+    LeaveDuration,
+    LeaveRequest,
+)
 from hr_ai.infrastructure.hrms.zoho_people.attendance import ZohoAttendanceRepository
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 from hr_ai.infrastructure.hrms.zoho_people.leave import ZohoLeaveRepository
@@ -25,9 +30,26 @@ class TokenProvider:
 
 def test_zoho_leave_submission_sends_full_day_dates_and_reason() -> None:
     requests: list[httpx.Request] = []
+    saved_request: dict[str, object] = {}
 
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append(request)
+        if request.method == "GET" and request.url.path.endswith("/1001"):
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "data": {
+                        "leave_id": "1001",
+                        "employee": {"zoho_id": "zoho-record-1"},
+                        "leave_type": {"name": "Earned Leave"},
+                        "from_date": "01-Dec-2026",
+                        "to_date": "02-Dec-2026",
+                        "approval_status": "PENDING",
+                        "days": saved_request["days"],
+                    },
+                },
+            )
         if request.method == "GET":
             return httpx.Response(
                 200,
@@ -38,7 +60,9 @@ def test_zoho_leave_submission_sends_full_day_dates_and_reason() -> None:
                     }
                 },
             )
-        return httpx.Response(200, json={"status": "success", "data": {"id": "request-1"}})
+        body = parse_qs(request.content.decode())
+        saved_request["days"] = json.loads(body["days"][0])
+        return httpx.Response(200, json={"status": "success", "data": {"id": "1001"}})
 
     http_client = httpx.Client(transport=httpx.MockTransport(respond))
     repository = ZohoLeaveRepository(
@@ -66,8 +90,70 @@ def test_zoho_leave_submission_sends_full_day_dates_and_reason() -> None:
         "01-Dec-2026": {"leave_count": 1},
         "02-Dec-2026": {"leave_count": 1},
     }
-    assert submitted.request_id == "request-1"
-    assert submitted.status == "SUBMITTED"
+    assert len(requests) == 3
+    assert submitted.request_id == "1001"
+    assert submitted.status == "PENDING"
+    http_client.close()
+
+
+def test_zoho_leave_submission_serializes_and_verifies_half_day_session() -> None:
+    saved_days: dict[str, object] = {}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path.endswith("/1002"):
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "data": {
+                        "leave_id": "1002",
+                        "employee": {"zoho_id": "zoho-record-1"},
+                        "leave_type": {"name": "Earned Leave"},
+                        "from_date": "01-Dec-2026",
+                        "to_date": "01-Dec-2026",
+                        "approval_status": "PENDING",
+                        "days": saved_days,
+                    },
+                },
+            )
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "response": {
+                        "status": 0,
+                        "result": [{"Name": "Earned Leave", "Id": "annual-id"}],
+                    }
+                },
+            )
+        body = parse_qs(request.content.decode())
+        saved_days.update(json.loads(body["days"][0]))
+        return httpx.Response(200, json={"status": "success", "data": {"id": "1002"}})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(respond))
+    repository = ZohoLeaveRepository(
+        ZohoPeopleClient(TokenProvider(), "https://people.zoho.in", http_client),
+        {"annual": "Earned Leave"},
+    )
+    day = LeaveDay(
+        leave_date=date(2026, 12, 1),
+        duration=LeaveDuration.HALF_DAY,
+        session=HalfDaySession.SECOND_HALF,
+    )
+
+    result = repository.create_request(
+        LeaveRequest(
+            employee_id="E1001",
+            leave_type="annual",
+            start_date=day.leave_date,
+            end_date=day.leave_date,
+            requested_days=0.5,
+            days=[day],
+        )
+    )
+
+    assert saved_days == {"01-Dec-2026": {"leave_count": 0.5, "session": 2}}
+    assert result.days == [day]
     http_client.close()
 
 
@@ -84,6 +170,8 @@ def test_zoho_attendance_punches_are_sent_and_verified() -> None:
             punch_key = "punch_in" if "checkIn" in data else "punch_out"
             timestamp_key = "checkIn" if punch_key == "punch_in" else "checkOut"
             raw = datetime.strptime(data[timestamp_key][0], "%d/%m/%Y %H:%M:%S")
+            if timestamp_key == "checkIn":
+                raw += timedelta(minutes=1)
             formatted = raw.strftime("%d-%b-%Y %I:%M %p")
             if not records:
                 records.append(
@@ -114,7 +202,7 @@ def test_zoho_attendance_punches_are_sent_and_verified() -> None:
     checked_in = repository.record_punch("E1001", "check_in", check_in_time, location)
     checked_out = repository.record_punch("E1001", "check_out", check_out_time, location)
 
-    assert checked_in.check_in == datetime(2026, 11, 25, 9, 30)
+    assert checked_in.check_in == datetime(2026, 11, 25, 9, 31)
     assert checked_out.check_out == datetime(2026, 11, 25, 17, 0)
     assert posted[0]["latitude"] == ["25.5"]
     assert posted[0]["longitude"] == ["85.1"]

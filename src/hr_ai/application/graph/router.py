@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Collection
 from typing import Any
 
@@ -24,11 +25,34 @@ def route_intent(
     if direct_match is not None:
         intent, config = direct_match
         if intent in allowed_intents:
-            return {"intent": intent}
+            return {
+                "intent": intent,
+                "pending_action": (
+                    state.get("pending_action", "") if intent == "leave_request" else ""
+                ),
+                "pending_leave_message": (
+                    state.get("pending_leave_message", "") if intent == "leave_request" else ""
+                ),
+            }
         unavailable_response = config.get("unavailable_response")
         if isinstance(unavailable_response, str) and unavailable_response.strip():
-            return {"intent": "out_of_scope", "response": unavailable_response.strip()}
-        return {"intent": "out_of_scope"}
+            return {
+                "intent": "out_of_scope",
+                "response": unavailable_response.strip(),
+                "pending_action": "",
+                "pending_leave_message": "",
+            }
+        return {
+            "intent": "out_of_scope",
+            "pending_action": "",
+            "pending_leave_message": "",
+        }
+    if (
+        state.get("pending_action") == "leave_request"
+        and "leave_request" in allowed_intents
+        and _looks_like_leave_follow_up(state["message"], services)
+    ):
+        return {"intent": "leave_request"}
     intent_config["intents"] = {
         intent: config for intent, config in all_intents.items() if intent in allowed_intents
     }
@@ -43,7 +67,36 @@ def route_intent(
         f"\nCURRENT_USER_MESSAGE_JSON: {json.dumps({'message': state['message']})}"
     )
     intent = services.llm.generate("router", prompt).strip()
-    return {"intent": intent if intent in allowed_intents else "out_of_scope"}
+    resolved_intent = intent if intent in allowed_intents else "out_of_scope"
+    return {
+        "intent": resolved_intent,
+        "pending_action": (
+            state.get("pending_action", "") if resolved_intent == "leave_request" else ""
+        ),
+        "pending_leave_message": (
+            state.get("pending_leave_message", "") if resolved_intent == "leave_request" else ""
+        ),
+    }
+
+
+def _looks_like_leave_follow_up(message: str, services: RuntimeServices) -> bool:
+    if re.search(
+        r"\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|"
+        r"today|tomorrow|morning|afternoon|first half|second half|"
+        r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+        r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|"
+        r"dec(?:ember)?)\s+\d{1,2})\b",
+        message,
+        re.IGNORECASE,
+    ):
+        return True
+    mappings = services.settings.zoho.get("leave_type_names", {})
+    terms = [category.replace("_", " ") for category in services.leave_rules.leave_categories]
+    if isinstance(mappings, dict):
+        terms.extend(value for value in mappings.values() if isinstance(value, str))
+    normalized_message = _normalize(message)
+    has_type = any(term and _normalize(term) in normalized_message for term in terms)
+    return has_type and len(message.split()) <= 5
 
 
 def _match_direct_example(

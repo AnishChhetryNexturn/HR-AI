@@ -1,19 +1,32 @@
 from calendar import monthrange
 from datetime import date, datetime
 from typing import Annotated, Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from hr_ai.application.features.attendance_action.tools import (
+    current_attendance_time,
+    record_attendance_punch,
+)
+from hr_ai.application.features.leave_request.tools import (
+    prepare_leave_request,
+)
+from hr_ai.application.features.leave_request.tools import (
+    submit_leave_request as submit_prepared_leave_request,
+)
+from hr_ai.container import RuntimeContainer
 from hr_ai.domain.entities.attendance import AttendanceEntry, AttendanceRecord
-from hr_ai.domain.entities.audit import AuditEvent
 from hr_ai.domain.entities.employee import Employee
-from hr_ai.domain.entities.leave import LeaveBalance, LeaveRequest
+from hr_ai.domain.entities.leave import LeaveBalance, LeaveDay, LeaveDuration, LeaveRequest
 from hr_ai.domain.entities.payslip import Payslip
 from hr_ai.domain.errors import ConflictError, NotFoundError
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
-from hr_ai.interfaces.api.schemas import AttendancePunchRequest, LeaveSubmissionRequest
+from hr_ai.interfaces.api.schemas import (
+    AttendancePunchRequest,
+    LeavePreviewResponse,
+    LeaveSubmissionRequest,
+)
 
 router = APIRouter(tags=["HR data"])
 bearer = HTTPBearer(auto_error=False)
@@ -32,18 +45,10 @@ def _require_payroll(request: Request) -> None:
 
 
 def _attendance_now(request: Request) -> datetime:
-    config = get_container(request).settings.zoho.get("attendance", {})
-    timezone = config.get("timezone", "Asia/Kolkata") if isinstance(config, dict) else None
-    if not isinstance(timezone, str) or not timezone:
-        raise HTTPException(
-            status_code=500, detail="A valid attendance timezone must be configured"
-        )
     try:
-        return datetime.now(ZoneInfo(timezone))
-    except ZoneInfoNotFoundError as exc:
-        raise HTTPException(
-            status_code=500, detail="The attendance timezone is not available"
-        ) from exc
+        return current_attendance_time(get_container(request))
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/me", response_model=Employee)
@@ -105,6 +110,90 @@ def get_leave_requests(
     return container.leave_repo.get_requests(employee_id)
 
 
+@router.get("/leave/requests/{request_id}", response_model=LeaveRequest)
+def get_leave_request_status(
+    request_id: str,
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> LeaveRequest:
+    """Get an individual leave request status, restricted to its employee owner."""
+    container = get_container(request)
+    employee_id = _employee_id(request, credentials)
+    try:
+        return container.leave_repo.get_request(employee_id, request_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _selected_leave_days(body: LeaveSubmissionRequest) -> list[LeaveDay]:
+    if body.days is None:
+        return [
+            LeaveDay(leave_date=date.fromordinal(day), duration=LeaveDuration.FULL_DAY)
+            for day in range(body.start_date.toordinal(), body.end_date.toordinal() + 1)
+        ]
+    try:
+        return [day.to_domain() for day in body.days]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _prepare_leave_request(
+    body: LeaveSubmissionRequest,
+    container: RuntimeContainer,
+    employee_id: str,
+) -> tuple[LeaveRequest, LeaveBalance, dict[str, str | bool | float]]:
+    if body.start_date > body.end_date:
+        raise HTTPException(status_code=422, detail="start_date must not be after end_date")
+    leave_type = body.leave_type.strip()
+    if not leave_type:
+        raise HTTPException(status_code=422, detail="leave_type must not be empty")
+    selected_days = _selected_leave_days(body)
+    for day in selected_days:
+        if not body.start_date <= day.leave_date <= body.end_date:
+            raise HTTPException(
+                status_code=422,
+                detail="Every selected leave date must be within the requested date range",
+            )
+    try:
+        return prepare_leave_request(
+            container,
+            employee_id,
+            leave_type,
+            selected_days,
+            body.reason,
+            start_date=body.start_date,
+            end_date=body.end_date,
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/leave/requests/preview", response_model=LeavePreviewResponse)
+def preview_leave_request(
+    body: LeaveSubmissionRequest,
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> LeavePreviewResponse:
+    """Calculate chargeable dates and balance before an employee confirms leave."""
+    container = get_container(request)
+    employee_id = _employee_id(request, credentials)
+    prepared, balance, eligibility = _prepare_leave_request(body, container, employee_id)
+    return LeavePreviewResponse(
+        leave_type=prepared.leave_type,
+        start_date=prepared.start_date,
+        end_date=prepared.end_date,
+        days=prepared.days,
+        requested_days=prepared.requested_days,
+        available_days=balance.available_days,
+        eligible=bool(eligibility["eligible"]),
+        reason=str(eligibility["reason"]),
+    )
+
+
 @router.post("/leave/requests", response_model=LeaveRequest, status_code=201)
 def submit_leave_request(
     body: LeaveSubmissionRequest,
@@ -114,45 +203,30 @@ def submit_leave_request(
     """Validate, confirm, and submit a full-day leave request."""
     if body.confirmed is not True:
         raise HTTPException(status_code=400, detail="Explicit confirmation is required")
-    if body.start_date > body.end_date:
-        raise HTTPException(status_code=422, detail="start_date must not be after end_date")
-    leave_type = body.leave_type.strip()
-    if not leave_type:
-        raise HTTPException(status_code=422, detail="leave_type must not be empty")
     container = get_container(request)
     employee_id = _employee_id(request, credentials)
-    requested_days = float((body.end_date - body.start_date).days + 1)
-    try:
-        balance = container.leave_repo.get_balance(employee_id, leave_type)
-        eligibility = container.eligibility.evaluate(balance, requested_days)
-        if eligibility["eligible"] is not True:
-            raise HTTPException(status_code=422, detail=str(eligibility["reason"]))
-        submitted = container.leave_repo.create_request(
-            LeaveRequest(
-                employee_id=employee_id,
-                leave_type=leave_type,
-                start_date=body.start_date,
-                end_date=body.end_date,
-                requested_days=requested_days,
-                reason=body.reason.strip() if body.reason and body.reason.strip() else None,
+    prepared, _balance, eligibility = _prepare_leave_request(body, container, employee_id)
+    if body.expected_days is not None:
+        try:
+            expected_days = [day.to_domain() for day in body.expected_days]
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if expected_days != prepared.days:
+            raise HTTPException(
+                status_code=409,
+                detail="The leave calendar changed. Review the updated dates and confirm again.",
             )
+    elif body.days is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Preview and confirm the calculated leave dates before submitting.",
         )
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if eligibility["eligible"] is not True:
+        raise HTTPException(status_code=422, detail=str(eligibility["reason"]))
+    try:
+        submitted = submit_prepared_leave_request(container, prepared)
     except ConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    container.auditor.record(
-        AuditEvent(
-            employee_id=employee_id,
-            action="leave_request_submitted",
-            details={
-                "leave_type": submitted.leave_type,
-                "start_date": submitted.start_date.isoformat(),
-                "end_date": submitted.end_date.isoformat(),
-                "requested_days": submitted.requested_days,
-            },
-        )
-    )
     return submitted
 
 
@@ -208,34 +282,19 @@ def _submit_attendance_punch(
     employee_id = _employee_id(request, credentials)
     punch_time = _attendance_now(request)
     try:
-        entries = container.attendance_repo.get_entries(
-            employee_id, punch_time.date(), punch_time.date()
-        )
-        open_entries = [entry for entry in entries if entry.check_in and entry.check_out is None]
-        if punch_type == "check_in" and open_entries:
-            raise HTTPException(status_code=409, detail="You already have an open check-in today")
-        if punch_type == "check_out" and len(open_entries) != 1:
-            raise HTTPException(
-                status_code=409,
-                detail="You need exactly one open check-in before checking out",
-            )
-        entry = container.attendance_repo.record_punch(
+        entry = record_attendance_punch(
+            container,
             employee_id,
             punch_type,
-            punch_time,
             body.location,
+            punch_time,
         )
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    container.auditor.record(
-        AuditEvent(
-            employee_id=employee_id,
-            action=f"attendance_{punch_type}",
-            details={"attendance_date": punch_time.date().isoformat()},
-        )
-    )
     return entry
 
 
