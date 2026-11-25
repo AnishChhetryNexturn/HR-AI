@@ -1,6 +1,9 @@
+from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from hr_ai.domain.entities.attendance import AttendanceLocation
 
 
 class ChatRequest(BaseModel):
@@ -33,3 +36,20 @@ class AuthStatusResponse(BaseModel):
     login_required: bool
     authenticated: bool
     payroll_enabled: bool = True
+
+
+class LeaveSubmissionRequest(BaseModel):
+    """A full-day leave application submitted from the employee web app."""
+
+    leave_type: str = Field(min_length=1, max_length=80)
+    start_date: date
+    end_date: date
+    reason: str | None = Field(default=None, max_length=1000)
+    confirmed: bool
+
+
+class AttendancePunchRequest(BaseModel):
+    """An explicitly confirmed attendance punch with browser-provided location."""
+
+    confirmed: bool
+    location: AttendanceLocation

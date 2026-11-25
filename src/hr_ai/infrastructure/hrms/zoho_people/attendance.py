@@ -1,7 +1,12 @@
-from datetime import date
-from typing import Any
+from calendar import monthrange
+from datetime import date, datetime
+from typing import Any, Literal
 
-from hr_ai.domain.entities.attendance import AttendanceRecord
+from hr_ai.domain.entities.attendance import (
+    AttendanceEntry,
+    AttendanceLocation,
+    AttendanceRecord,
+)
 from hr_ai.domain.errors import NotFoundError
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 
@@ -52,3 +57,121 @@ class ZohoAttendanceRepository:
             present_days=float(sum(status in self._present_statuses for status in statuses)),
             unpaid_days=float(sum(status in self._unpaid_statuses for status in statuses)),
         )
+
+    def get_entries(
+        self, employee_id: str, start_date: date, end_date: date
+    ) -> list[AttendanceEntry]:
+        if start_date > end_date:
+            raise ValueError("Start date cannot be after end date.")
+        record_id = self._client.token_provider.get_employee_record_id(employee_id)
+        entries: list[AttendanceEntry] = []
+        current_date = start_date
+        while current_date <= end_date:
+            chunk_end = min(
+                end_date,
+                date(
+                    current_date.year,
+                    current_date.month,
+                    monthrange(current_date.year, current_date.month)[1],
+                ),
+            )
+            result = self._client.get(
+                employee_id,
+                "/api/v3/attendance/entries",
+                params={
+                    "employee_zoho_id": record_id,
+                    "from_date": current_date.strftime("%d-%b-%Y"),
+                    "to_date": chunk_end.strftime("%d-%b-%Y"),
+                },
+            )
+            if str(result.get("status", "")).casefold() != "success":
+                raise RuntimeError(
+                    f"Zoho attendance entries failed: {result.get('message', 'unknown error')}"
+                )
+            records = result.get("data")
+            if not isinstance(records, list):
+                raise RuntimeError("Zoho returned an invalid attendance entries response")
+            for item in records:
+                if not isinstance(item, dict):
+                    raise RuntimeError("Zoho returned an invalid attendance entry")
+                employee = item.get("employee")
+                if not isinstance(employee, dict) or str(employee.get("zoho_id", "")) != record_id:
+                    raise RuntimeError("Zoho returned attendance for a different employee")
+                try:
+                    attendance_date = datetime.strptime(str(item["origin_day"]), "%d-%b-%Y").date()
+                    punches = {
+                        key: self._parse_punch(item.get(key)) for key in ("punch_in", "punch_out")
+                    }
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise RuntimeError("Zoho returned an invalid attendance entry") from exc
+                entries.append(
+                    AttendanceEntry(
+                        employee_id=employee_id,
+                        attendance_date=attendance_date,
+                        check_in=punches["punch_in"],
+                        check_out=punches["punch_out"],
+                    )
+                )
+            current_date = date.fromordinal(chunk_end.toordinal() + 1)
+        return entries
+
+    def record_punch(
+        self,
+        employee_id: str,
+        punch_type: Literal["check_in", "check_out"],
+        punch_time: datetime,
+        location: AttendanceLocation,
+    ) -> AttendanceEntry:
+        if punch_time.tzinfo is None:
+            raise ValueError("Attendance punch time must include a timezone.")
+        today = punch_time.date()
+        entries = self.get_entries(employee_id, today, today)
+        open_entries = [entry for entry in entries if entry.check_in and entry.check_out is None]
+        if punch_type == "check_in" and open_entries:
+            raise ValueError("An open check-in already exists. Check out before checking in.")
+        if punch_type == "check_out" and len(open_entries) != 1:
+            raise ValueError("Exactly one open check-in is required before checking out.")
+
+        punch_field = "checkIn" if punch_type == "check_in" else "checkOut"
+        data = {
+            "dateFormat": "dd/MM/yyyy HH:mm:ss",
+            punch_field: punch_time.strftime("%d/%m/%Y %H:%M:%S"),
+            "empId": employee_id,
+            "latitude": str(location.latitude),
+            "longitude": str(location.longitude),
+        }
+        if location.accuracy is not None:
+            data["accuracy"] = str(location.accuracy)
+        if location.altitude is not None:
+            data["altitude"] = str(location.altitude)
+        self._client.post(employee_id, "/people/api/attendance", data=data)
+
+        verified_entries = self.get_entries(employee_id, today, today)
+        expected = "check_in" if punch_type == "check_in" else "check_out"
+        verified = next(
+            (
+                entry
+                for entry in verified_entries
+                if (timestamp := getattr(entry, expected)) is not None
+                and timestamp.strftime("%Y-%m-%d %H:%M") == punch_time.strftime("%Y-%m-%d %H:%M")
+            ),
+            None,
+        )
+        if verified is None:
+            raise RuntimeError(
+                f"Zoho accepted the {punch_type.replace('_', '-')} request, "
+                "but the attendance entry could not be verified. Check Zoho before retrying."
+            )
+        return verified
+
+    @staticmethod
+    def _parse_punch(value: Any) -> datetime | None:
+        if not isinstance(value, dict) or not value.get("punch"):
+            return None
+        raw = str(value["punch"])
+        for date_format in ("%d-%b-%Y %I:%M %p", "%d/%m/%Y %H:%M:%S"):
+            try:
+                return datetime.strptime(raw, date_format)
+            except ValueError:
+                continue
+        raise ValueError("Invalid Zoho attendance punch timestamp")

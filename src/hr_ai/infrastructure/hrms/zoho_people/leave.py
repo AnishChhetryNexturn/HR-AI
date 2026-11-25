@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime
 from typing import Any
 
@@ -69,6 +70,8 @@ class ZohoLeaveRepository:
 
     def create_request(self, request: LeaveRequest) -> LeaveRequest:
         """Create a Zoho leave request for an already-approved domain request."""
+        if request.start_date > request.end_date:
+            raise ValueError("Start date cannot be after end date.")
         leave_types = self._client.get(
             request.employee_id,
             "/people/api/leave/getLeaveTypeDetails",
@@ -92,20 +95,39 @@ class ZohoLeaveRepository:
         if leave_type_id is None:
             raise NotFoundError(f"Zoho leave type for {request.leave_type!r} was not found")
         record_id = self._client.token_provider.get_employee_record_id(request.employee_id)
+        days = {
+            date.fromordinal(day).strftime("%d-%b-%Y"): {"leave_count": 1}
+            for day in range(
+                request.start_date.toordinal(),
+                request.end_date.toordinal() + 1,
+            )
+        }
+        data = {
+            "employee_zoho_id": record_id,
+            "leave_type_id": leave_type_id,
+            "from_date": request.start_date.strftime("%d-%b-%Y"),
+            "to_date": request.end_date.strftime("%d-%b-%Y"),
+            "unit": "Days",
+            "days": json.dumps(days),
+        }
+        if request.reason:
+            data["reason"] = request.reason.strip()
         result = self._client.post(
             request.employee_id,
             "/people/api/v3/leave-tracker/leaves",
-            data={
-                "employee_zoho_id": record_id,
-                "leave_type_id": leave_type_id,
-                "from_date": request.start_date.isoformat(),
-                "to_date": request.end_date.isoformat(),
-                "unit": "Days",
-            },
+            data=data,
         )
         if result.get("status") != "success":
             raise RuntimeError("Zoho rejected the leave request")
-        return request
+        response_data = result.get("data")
+        if not isinstance(response_data, dict) or response_data.get("id") is None:
+            raise RuntimeError("Zoho did not return the submitted leave request ID")
+        return request.model_copy(
+            update={
+                "request_id": str(response_data["id"]),
+                "status": "SUBMITTED",
+            }
+        )
 
     @staticmethod
     def _map_request(employee_id: str, record: dict[str, Any]) -> LeaveRequest | None:
@@ -133,6 +155,17 @@ class ZohoLeaveRepository:
             start_date=ZohoLeaveRepository._date(start),
             end_date=ZohoLeaveRepository._date(end),
             requested_days=requested_days,
+            request_id=(
+                str(record.get("id") or record.get("leave_id"))
+                if record.get("id") or record.get("leave_id")
+                else None
+            ),
+            status=(
+                str(record["approval_status"])
+                if record.get("approval_status") is not None
+                else None
+            ),
+            reason=str(record.get("reason")) if record.get("reason") else None,
         )
 
     @staticmethod

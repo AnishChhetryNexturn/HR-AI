@@ -146,6 +146,16 @@
       .privacy-note { margin-top: 17px; padding: 11px; border-radius: 9px; color: #758179; background: #f6f8f6; font-size: 9px; line-height: 1.55; }
       .action-button { margin: 10px 8px 0 0; padding: 7px 10px; border: 0; border-radius: 7px; color: white; background: var(--green); font-size: 10px; font-weight: 700; }
       .action-button.secondary { color: #5d6862; background: #e9edea; }
+      .action-button:disabled { cursor: wait; opacity: .55; }
+      .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+      .form-field { display: grid; gap: 6px; color: #647069; font-size: 10px; font-weight: 700; }
+      .form-field input, .form-field select, .form-field textarea { width: 100%; padding: 10px 11px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: white; font: inherit; font-weight: 400; }
+      .form-field textarea { min-height: 78px; resize: vertical; }
+      .confirmation-check { display: flex; align-items: flex-start; gap: 8px; margin-top: 13px; color: #647069; font-size: 10px; line-height: 1.5; }
+      .confirmation-check input { margin-top: 1px; accent-color: var(--green); }
+      .punch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .punch-actions .action-button { margin: 0; padding: 10px 14px; font-size: 11px; }
+      @media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
       .empty { padding: 20px 0; color: var(--muted); font-size: 11px; text-align: center; }
       .notice { position: fixed; right: 24px; bottom: 24px; z-index: 10; max-width: 360px; padding: 12px 16px; border-radius: 10px; color: white; background: #263a30; box-shadow: var(--shadow); font-size: 12px; }
       .notice.error { background: #8b3838; }
@@ -208,7 +218,7 @@
       </aside>
       <main class="main">
         <header class="topbar">
-          <div class="top-status"><span class="online-dot"></span> Demo workspace</div>
+          <div class="top-status"><span class="online-dot"></span> <span id="workspace-label">Demo workspace</span></div>
           <span class="top-divider"></span>
           <div class="top-user"><div class="avatar" id="top-avatar">--</div><div><div class="top-user-name" id="top-name">Loading profile</div><div class="top-user-role" id="top-role">Employee</div></div></div>
           <button class="logout-button" id="logout" hidden>Sign out</button>
@@ -217,7 +227,7 @@
       </main>
     </div>
     <script>
-      const state = { page: "overview", profile: null, balances: [], requests: [], attendance: null, payslip: null, payrollEnabled: true, authRequired: false, busy: false };
+      const state = { page: "overview", profile: null, balances: [], requests: [], attendance: null, dailyEntries: [], payslip: null, payrollEnabled: true, authRequired: false, busy: false };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
         days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -296,7 +306,7 @@
           </div>
           <div class="grid dash-grid">
             <article class="card">${cardHead("Your leave balance", "A simple breakdown of your available days", '<span class="pill">Updated just now</span>')}<div class="leave-list">${leaveRows || '<div class="empty">No balances available.</div>'}</div></article>
-            <article class="card quick-assistant"><div class="assistant-orb">${icons.sparkle}</div><h2>Have a question?</h2><p>Your HR assistant can help you understand policies, check leave eligibility, and explain your pay.</p><button class="assistant-link" data-go="assistant">Chat with your assistant&nbsp; →</button></article>
+            <article class="card quick-assistant"><div class="assistant-orb">${icons.sparkle}</div><h2>Have a question?</h2><p>Your HR assistant can help you understand policies, check leave eligibility, and ${state.payrollEnabled ? "explain your pay." : "update your profile."}</p><button class="assistant-link" data-go="assistant">Chat with your assistant&nbsp; →</button></article>
           </div>
           <article class="card recent-card">${cardHead("Recent leave requests", "Your latest requests")}<div class="request-list">${requests}</div></article>`;
       }
@@ -311,16 +321,35 @@
       }
       function renderLeave() {
         const rows = state.balances.map((item) => `<tr><td>${safe(item.leave_type)}</td><td>${safe(item.available_days)}</td><td>${safe(item.used_days)}</td><td>${Number(item.available_days || 0) + Number(item.used_days || 0)}</td></tr>`).join("");
-        const requests = state.requests.map((item) => `<div class="request-row"><div><div class="request-type">${safe(item.leave_type)} leave · ${safe(item.requested_days)} days</div><div class="request-dates">${safe(item.start_date)} – ${safe(item.end_date)}</div></div><span class="status-tag">On record</span></div>`).join("") || '<div class="empty">No leave requests on record.</div>';
-        return `${pageHeading("Time away", "Leave", "Your available balances and leave request history.")}
+        const options = state.balances.map((item) => `<option value="${safe(item.leave_type)}">${safe(item.leave_type)}</option>`).join("");
+        const requests = state.requests.map((item) => `<div class="request-row"><div><div class="request-type">${safe(item.leave_type)} leave · ${safe(item.requested_days)} days</div><div class="request-dates">${safe(item.start_date)} – ${safe(item.end_date)}${item.request_id ? ` · Ref ${safe(item.request_id)}` : ""}</div></div><span class="status-tag">${safe(item.status || "On record")}</span></div>`).join("") || '<div class="empty">No leave requests on record.</div>';
+        return `${pageHeading("Time away", "Leave", "Check your balances, review requests, or submit a full-day leave application.")}
           <article class="card">${cardHead("Leave balances", "Available and used days by category")}<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Leave type</th><th>Available</th><th>Used</th><th>Total recorded</th></tr></thead><tbody>${rows || '<tr><td colspan="4">No leave balances available.</td></tr>'}</tbody></table></div></article>
+          <article class="card recent-card">${cardHead("Apply for leave", "Each calendar date counts as a full day; requests are checked against your available balance and sent to HR for approval.")}
+            ${options ? `<form id="leave-form">
+              <div class="form-grid">
+                <label class="form-field">Leave type<select name="leave_type" required>${options}</select></label>
+                <label class="form-field">Reason (optional)<input name="reason" maxlength="1000" autocomplete="off"></label>
+                <label class="form-field">From<input name="start_date" type="date" required></label>
+                <label class="form-field">To<input name="end_date" type="date" required></label>
+              </div>
+              <label class="confirmation-check"><input name="confirmed" type="checkbox" required><span>I confirm these dates and authorize submission of this leave request to Zoho People.</span></label>
+              <button class="action-button" type="submit">Submit leave request</button>
+            </form>` : '<div class="empty">No configured leave categories are available.</div>'}
+          </article>
           <article class="card recent-card">${cardHead("Leave requests", "Requests associated with your account")}<div class="request-list">${requests}</div></article>`;
       }
       function renderAttendance() {
         const record = state.attendance || {};
         const ratio = record.scheduled_days ? Math.round((record.present_days / record.scheduled_days) * 100) : 0;
-        return `${pageHeading("Time & attendance", "Attendance", "Your attendance snapshot for the configured payroll period.")}
-          <article class="card">${cardHead("Attendance summary", record.period_start && record.period_end ? `${safe(record.period_start)} to ${safe(record.period_end)}` : "Current configured period", '<span class="pill">Summary</span>')}
+        const openEntries = state.dailyEntries.filter((entry) => entry.check_in && !entry.check_out);
+        const punches = state.dailyEntries.map((entry) => `<div class="request-row"><div><div class="request-type">${safe(entry.attendance_date)}</div><div class="request-dates">Check in: ${safe(entry.check_in ? new Date(entry.check_in).toLocaleTimeString() : "—")} · Check out: ${safe(entry.check_out ? new Date(entry.check_out).toLocaleTimeString() : "—")}</div></div><span class="status-tag">${entry.check_in && !entry.check_out ? "On shift" : "Recorded"}</span></div>`).join("") || '<div class="empty">No punches recorded today.</div>';
+        return `${pageHeading("Time & attendance", "Attendance", "Review today's punches and check in or out using your current location.")}
+          <article class="card">${cardHead("Today's attendance", "Your browser will ask for your location before a confirmed punch is sent.")}
+            <div class="punch-actions"><button class="action-button" data-punch="check-in" ${openEntries.length ? "disabled" : ""}>Check in</button><button class="action-button secondary" data-punch="check-out" ${openEntries.length !== 1 ? "disabled" : ""}>Check out</button></div>
+            <div class="request-list" style="margin-top:16px">${punches}</div>
+          </article>
+          <article class="card recent-card">${cardHead("Attendance summary", record.period_start && record.period_end ? `${safe(record.period_start)} to ${safe(record.period_end)}` : "Current month", '<span class="pill">Summary</span>')}
             <div class="grid metric-grid"><div class="metric"><div class="metric-label">Scheduled days</div><div class="metric-value">${safe(record.scheduled_days ?? "—")}</div></div><div class="metric"><div class="metric-label">Present days</div><div class="metric-value">${safe(record.present_days ?? "—")}</div></div><div class="metric"><div class="metric-label">Unpaid days</div><div class="metric-value">${safe(record.unpaid_days ?? "—")}</div></div></div>
             <div style="margin-top:22px"><div class="leave-row-head"><span>Attendance rate</span><span>${record.scheduled_days ? `${ratio}%` : "—"}</span></div><div class="progress" style="height:9px"><span style="width:${ratio}%"></span></div></div>
           </article>`;
@@ -337,11 +366,11 @@
       function renderChat() {
         const chatMessages = chatHistory.length ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${safe(item.text)}${item.citations?.length ? `<div class="message-note">Sources: ${item.citations.map(safe).join(", ")}</div>` : ""}</div>`).join("") : `<div class="message assistant">Hi ${safe((state.profile?.name || "there").split(" ")[0])}! I'm your HR assistant. Ask me about leave, policies, attendance, or your profile.</div>`;
         return `${pageHeading("Here to help", "AI Assistant", "Ask a question in plain language. Profile changes will always ask for your confirmation first.")}
-          <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">People Assistant</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> Available · Demo mode</div></div></div>
+          <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">People Assistant</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> ${state.authRequired ? "Connected · Zoho People" : "Available · Demo mode"}</div></div></div>
             <div class="chat-log" id="chat-log">${chatMessages}</div>
-            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="What is the medical leave policy?">Medical leave policy</button><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Explain my LOP">Explain my LOP</button></div>
+            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="What is the medical leave policy?">Medical leave policy</button><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button>${state.payrollEnabled ? '<button type="button" class="suggestion" data-prompt="Explain my LOP">Explain my LOP</button>' : ""}</div>
             <form class="chat-form" id="chat-form"><input id="chat-input" autocomplete="off" placeholder="Ask your HR assistant…" aria-label="Message"><button class="send-button" id="send-button" aria-label="Send message"><svg viewBox="0 0 24 24" fill="none"><path d="m4 4 16 8-16 8 3-8-3-8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></form></section>
-            <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="What is the medical leave policy?">What is the medical leave policy?</button><button type="button" class="prompt-item" data-prompt="How much annual leave do I have?">How much annual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button><button type="button" class="prompt-item" data-prompt="Explain my LOP for this month">Explain my LOP</button></div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
+            <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="What is the medical leave policy?">What is the medical leave policy?</button><button type="button" class="prompt-item" data-prompt="How much annual leave do I have?">How much annual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button>${state.payrollEnabled ? '<button type="button" class="prompt-item" data-prompt="Explain my LOP for this month">Explain my LOP</button>' : ""}</div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
       }
       function renderPage() {
         const content = document.getElementById("content");
@@ -362,11 +391,22 @@
             input.setSelectionRange(input.value.length, input.value.length);
           }));
         }
+        const leaveForm = document.getElementById("leave-form");
+        if (leaveForm) {
+          leaveForm.addEventListener("submit", (event) => {
+            event.preventDefault();
+            submitLeave(new FormData(leaveForm), leaveForm.querySelector('button[type="submit"]'));
+          });
+        }
+        content.querySelectorAll("[data-punch]").forEach((button) => {
+          button.addEventListener("click", () => submitPunch(button.dataset.punch, button));
+        });
         content.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => changePage(button.dataset.go)));
       }
       function updateHeader() {
         const profile = state.profile;
         if (!profile) return;
+        document.getElementById("workspace-label").textContent = state.authRequired ? "Zoho People" : "Demo workspace";
         document.getElementById("top-avatar").textContent = initials(profile.name);
         document.getElementById("top-name").textContent = profile.name;
         document.getElementById("top-role").textContent = profile.job_title;
@@ -382,11 +422,11 @@
           state.authRequired = auth.login_required;
           state.payrollEnabled = auth.payroll_enabled;
           document.querySelector('[data-page="payroll"]').hidden = !state.payrollEnabled;
-          const [profile, balances, requests, attendance, payslip] = await Promise.all([
-            api("/me"), api("/leave/balances"), api("/leave/requests"), api("/attendance"),
+          const [profile, balances, requests, attendance, dailyEntries, payslip] = await Promise.all([
+            api("/me"), api("/leave/balances"), api("/leave/requests"), api("/attendance"), api("/attendance/today"),
             state.payrollEnabled ? api("/payslip") : Promise.resolve(null)
           ]);
-          Object.assign(state, { profile, balances, requests, attendance, payslip });
+          Object.assign(state, { profile, balances, requests, attendance, dailyEntries, payslip });
           updateHeader();
           renderPage();
         } catch (error) {
@@ -439,6 +479,68 @@
       async function refreshProfile() {
         try { state.profile = await api("/me"); updateHeader(); }
         catch (error) { showNotice(error.message, true); }
+      }
+      async function refreshHrData() {
+        const [profile, balances, requests, attendance, dailyEntries] = await Promise.all([
+          api("/me"), api("/leave/balances"), api("/leave/requests"), api("/attendance"), api("/attendance/today")
+        ]);
+        Object.assign(state, { profile, balances, requests, attendance, dailyEntries });
+        updateHeader();
+        renderPage();
+      }
+      async function submitLeave(formData, button) {
+        button.disabled = true;
+        try {
+          await api("/leave/requests", {
+            method: "POST",
+            body: JSON.stringify({
+              leave_type: formData.get("leave_type"),
+              start_date: formData.get("start_date"),
+              end_date: formData.get("end_date"),
+              reason: formData.get("reason"),
+              confirmed: formData.get("confirmed") === "on"
+            })
+          });
+          await refreshHrData();
+          showNotice("Leave request submitted to HR for approval.");
+        } catch (error) {
+          button.disabled = false;
+          showNotice(error.message, true);
+        }
+      }
+      async function submitPunch(action, button) {
+        if (!navigator.geolocation) {
+          showNotice("This browser does not support location access.", true);
+          return;
+        }
+        button.disabled = true;
+        try {
+          const position = await new Promise((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy: true,
+              maximumAge: 0,
+              timeout: 15000
+            });
+          });
+          const { latitude, longitude, accuracy, altitude } = position.coords;
+          const actionLabel = action === "check-in" ? "check in" : "check out";
+          if (!window.confirm(`Submit ${actionLabel} to Zoho People with your current location (${latitude.toFixed(5)}, ${longitude.toFixed(5)})?`)) {
+            button.disabled = false;
+            return;
+          }
+          await api(`/attendance/${action}`, {
+            method: "POST",
+            body: JSON.stringify({
+              confirmed: true,
+              location: { latitude, longitude, accuracy, altitude }
+            })
+          });
+          await refreshHrData();
+          showNotice(`Attendance ${actionLabel} submitted and verified.`);
+        } catch (error) {
+          button.disabled = false;
+          showNotice(error.message || "Location could not be obtained.", true);
+        }
       }
       async function sendMessage(rawMessage) {
         const message = String(rawMessage || "").trim();

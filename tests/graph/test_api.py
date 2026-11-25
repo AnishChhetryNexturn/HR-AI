@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 from fastapi.testclient import TestClient
 
 from hr_ai.container import build_container
@@ -171,3 +173,58 @@ def test_demo_hr_read_apis() -> None:
     container.settings.features["payroll"] = False
     assert client.get("/auth/status").json()["payroll_enabled"] is False
     assert client.get("/payslip").status_code == 404
+
+
+def test_employee_can_submit_confirmed_leave_from_the_web_api() -> None:
+    container = build_container()
+    client = TestClient(create_app(container))
+    start = date.today() + timedelta(days=7)
+    leave = {
+        "leave_type": "annual",
+        "start_date": start.isoformat(),
+        "end_date": start.isoformat(),
+        "reason": "Personal time",
+        "confirmed": False,
+    }
+
+    unconfirmed = client.post("/leave/requests", json=leave)
+    assert unconfirmed.status_code == 400
+
+    over_balance = {
+        **leave,
+        "end_date": (start + timedelta(days=30)).isoformat(),
+        "confirmed": True,
+    }
+    assert client.post("/leave/requests", json=over_balance).status_code == 422
+
+    leave["confirmed"] = True
+    response = client.post("/leave/requests", json=leave)
+    assert response.status_code == 201
+    assert response.json()["leave_type"] == "annual"
+    assert response.json()["requested_days"] == 1
+    assert len(container.leave_repo.get_requests("E1001")) == 2
+
+
+def test_employee_can_check_in_and_out_through_the_web_api() -> None:
+    client = TestClient(create_app(build_container()))
+    location = {"latitude": 25.5941, "longitude": 85.1376, "accuracy": 10}
+    confirmed = {"confirmed": True, "location": location}
+
+    assert client.get("/attendance/today").json() == []
+    assert (
+        client.post(
+            "/attendance/check-in",
+            json={"confirmed": False, "location": location},
+        ).status_code
+        == 400
+    )
+
+    check_in = client.post("/attendance/check-in", json=confirmed)
+    assert check_in.status_code == 200
+    assert check_in.json()["check_in"] is not None
+    assert client.post("/attendance/check-in", json=confirmed).status_code == 409
+
+    check_out = client.post("/attendance/check-out", json=confirmed)
+    assert check_out.status_code == 200
+    assert check_out.json()["check_out"] is not None
+    assert client.post("/attendance/check-out", json=confirmed).status_code == 409

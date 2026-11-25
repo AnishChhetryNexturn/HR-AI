@@ -189,7 +189,11 @@ The app exposes authenticated HR resources:
 | `GET /leave/balances` | Configured leave balances |
 | `GET /leave/balance/{leave_type}` | One leave balance |
 | `GET /leave/requests` | Leave requests |
+| `POST /leave/requests` | Submit a confirmed full-day leave application |
 | `GET /attendance` | Attendance summary |
+| `GET /attendance/today` | Today's attendance punches |
+| `POST /attendance/check-in` | Submit and verify a GPS-tagged check-in |
+| `POST /attendance/check-out` | Submit and verify a GPS-tagged check-out |
 | `GET /payslip` | Payslip for the configured default period |
 | `GET /payslip/{period}` | Payslip for a selected period |
 | `POST /chat` | Conversational turn or profile-update confirmation |
@@ -231,6 +235,7 @@ organization for local testing:
    HR_AI_ADAPTERS__EMPLOYEE_REPO=zoho_people
    HR_AI_ADAPTERS__LEAVE_REPO=zoho_people
    HR_AI_ADAPTERS__ATTENDANCE_REPO=zoho_people
+   HR_AI_ORG_TIMEZONE=Asia/Kolkata
    ```
 
    If you use `127.0.0.1`, replace `localhost` in both the redirect URI and
@@ -239,17 +244,23 @@ organization for local testing:
 
 3. Check `zoho.employee_fields`, `zoho.profile_update_fields`,
    `zoho.leave_type_names`, and `zoho.attendance` in `config/app.yaml` against
-   the field names, leave names, and status values used by your Zoho People
-   organization. Do not guess leave-type mappings.
+   the field names, leave names, attendance statuses, and organization timezone
+   used by your Zoho People organization. The OAuth scopes must permit employee
+   profile updates, leave reads/creation, and attendance punches. Do not guess
+   leave-type mappings.
 4. Start the server and open `http://localhost:8000`; employees sign in through
-   their own Zoho Accounts. Do not paste credentials or employee data into chat.
+   their own Zoho Accounts. The Attendance page requires browser location
+   permission and explicit confirmation for each check-in/out. Leave submission
+   currently supports full-day date ranges only. Do not paste credentials or
+   employee data into chat.
 
 The app keeps Zoho tokens and login sessions in process memory; users must sign
 in again after a restart. This is for local demos only, not public hosting.
 There is no Zoho Payroll adapter: selecting Zoho Accounts automatically hides
 the demo payslip and disables LOP analysis to avoid showing mock compensation
-data to real employees. The profile-update flow still requires the chat's
-human confirmation before it sends an update to Zoho.
+data to real employees. Profile updates require chat confirmation; leave requests
+and attendance punches require explicit web-form confirmation before writes to
+Zoho.
 
 Never commit `.env` or paste credentials into chat. `.env.example` contains
 placeholders and safe local defaults; copy it to `.env` and keep real OAuth

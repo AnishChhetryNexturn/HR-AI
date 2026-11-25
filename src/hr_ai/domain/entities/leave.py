@@ -24,3 +24,6 @@ class LeaveRequest(BaseModel):
     start_date: date
     end_date: date
     requested_days: float
+    request_id: str | None = None
+    status: str | None = None
+    reason: str | None = None
