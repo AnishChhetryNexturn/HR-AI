@@ -19,3 +19,7 @@ build/
 *.log
 .DS_Store
 Thumbs.db
+zoho_tokens.json
+
+.vscode/
+.idea/
