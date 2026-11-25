@@ -97,7 +97,7 @@ def test_zoho_attendance_punches_are_sent_and_verified() -> None:
                 )
             else:
                 records[0][punch_key] = {"punch": formatted}
-            return httpx.Response(200, json={"status": "success"})
+            return httpx.Response(200, json=[])
         raise AssertionError(f"Unexpected Zoho endpoint {request.url.path}")
 
     http_client = httpx.Client(transport=httpx.MockTransport(respond))

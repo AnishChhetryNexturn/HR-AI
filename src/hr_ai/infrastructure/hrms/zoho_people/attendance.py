@@ -144,7 +144,11 @@ class ZohoAttendanceRepository:
             data["accuracy"] = str(location.accuracy)
         if location.altitude is not None:
             data["altitude"] = str(location.altitude)
-        self._client.post(employee_id, "/people/api/attendance", data=data)
+        self._client.post_allowing_non_object_success(
+            employee_id,
+            "/people/api/attendance",
+            data=data,
+        )
 
         verified_entries = self.get_entries(employee_id, today, today)
         expected = "check_in" if punch_type == "check_in" else "check_out"
