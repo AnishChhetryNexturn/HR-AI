@@ -35,6 +35,21 @@ def create_app(container: RuntimeContainer | None = None) -> FastAPI:
         exc: IntegrationError,
     ) -> JSONResponse:
         logger.warning("External service request failed: %s", exc)
+        if exc.provider_code == "gemini":
+            if exc.status_code in {401, 403}:
+                detail = (
+                    "Gemini rejected the API key or the key lacks access. "
+                    "Check the key and model access."
+                )
+            elif exc.status_code == 404:
+                detail = "Gemini could not find the configured model. Check its model ID."
+            elif exc.status_code == 429:
+                detail = "Gemini quota or rate limit reached. Check your Google AI quota."
+            elif exc.status_code is not None:
+                detail = f"Gemini request failed with HTTP {exc.status_code}. Check server logs."
+            else:
+                detail = "Could not connect to Gemini. Check network access and server logs."
+            return JSONResponse(status_code=502, content={"detail": detail})
         if exc.status_code == 403:
             return JSONResponse(
                 status_code=403,

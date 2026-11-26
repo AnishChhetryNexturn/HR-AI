@@ -14,7 +14,5 @@ leave_categories:
     entitlement_days: null
     minimum_notice_days: 7
     max_days_per_month: 10
-  loss_of_pay:
-    entitlement_days: null
   optional_holiday:
     entitlement_days: null

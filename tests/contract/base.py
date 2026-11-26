@@ -12,7 +12,6 @@ from hr_ai.domain.ports.leave_repo import LeaveRepository
 from hr_ai.domain.ports.llm_provider import LLMProvider
 from hr_ai.domain.ports.oauth_login import OAuthLogin
 from hr_ai.domain.ports.org_graph import OrganizationGraph
-from hr_ai.domain.ports.payroll_repo import PayrollRepository
 from hr_ai.domain.ports.policy_retriever import PolicyRetriever
 
 
@@ -56,15 +55,6 @@ class AttendanceRepositoryContract:
     def verify(repository: AttendanceRepository) -> None:
         record = repository.get_summary("E1001", date(2026, 10, 1), date(2026, 10, 31))
         assert record.scheduled_days >= record.present_days
-
-
-class PayrollRepositoryContract:
-    """Assertions every payroll repository adapter must satisfy."""
-
-    @staticmethod
-    def verify(repository: PayrollRepository) -> None:
-        payslip = repository.get_payslip("E1001", "2026-10")
-        assert payslip.net_pay == payslip.gross_pay - payslip.deductions
 
 
 class PolicyRetrieverContract:

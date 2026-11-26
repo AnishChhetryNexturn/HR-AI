@@ -47,12 +47,10 @@ def auth_status(request: Request) -> AuthStatusResponse:
         return AuthStatusResponse(
             login_required=container.oauth_login is not None,
             authenticated=False,
-            payroll_enabled=container.settings.features.get("payroll", True),
         )
     return AuthStatusResponse(
         login_required=container.oauth_login is not None,
         authenticated=bool(employee_id),
-        payroll_enabled=container.settings.features.get("payroll", True),
     )
 
 

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from hr_ai.container import build_container
+from hr_ai.infrastructure.llm.gemini_llm import GeminiLLM
 from hr_ai.settings import Settings
 
 ROOT = Path(__file__).parents[2]
@@ -30,3 +31,20 @@ def test_unknown_adapter_name_fails_with_port_context() -> None:
         assert "Unknown adapter 'unknown_adapter' configured for 'employee_repo'" in str(exc)
     else:
         raise AssertionError("An unknown adapter was silently accepted")
+
+
+def test_gemini_provider_can_be_selected_without_changing_application_graph() -> None:
+    settings = Settings.from_yaml(ROOT / "config" / "app.yaml")
+    adapters = {
+        **settings.adapters,
+        "auth": "mock",
+        "employee_repo": "mock",
+        "leave_repo": "mock",
+        "attendance_repo": "mock",
+        "llm_provider": "gemini",
+    }
+    settings = settings.model_copy(update={"adapters": adapters, "gemini": {"api_key": "test-key"}})
+
+    container = build_container(settings)
+
+    assert isinstance(container.llm, GeminiLLM)

@@ -25,10 +25,13 @@ _DATE_PATTERN = re.compile(
     r"|\d{1,2}[/-]\d{1,2}[/-]\d{4}"
     r"|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
     r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-    r"\s+\d{1,2}(?:,?\s+\d{4})?"
+    r"\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?"
     r"|\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
     r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
     r"(?:\s+\d{4})?"
+    r"|\d{1,2}(?:st|nd|rd|th)\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|"
+    r"may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|"
+    r"dec(?:ember)?)(?:,?\s+\d{4})?"
     r")\b",
     re.IGNORECASE,
 )
@@ -186,6 +189,17 @@ def _organization_today(services: RuntimeServices) -> date:
 
 
 def _parse_one_date(value: str, default_year: int) -> date | None:
+    ordinal = re.search(r"\b(\d{1,2})(st|nd|rd|th)\b", value, re.IGNORECASE)
+    if ordinal:
+        day = int(ordinal.group(1))
+        suffix = ordinal.group(2).casefold()
+        expected_suffix = (
+            "th" if day % 100 in {11, 12, 13} else {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+        )
+        if suffix != expected_suffix:
+            return None
+        value = f"{value[: ordinal.start()]}{day}{value[ordinal.end() :]}"
+
     formats = (
         "%Y-%m-%d",
         "%d/%m/%Y",
@@ -249,9 +263,7 @@ def prepare_leave_request(
     )
     existing_requests = services.leave_repo.get_requests(employee_id) if has_quotas else []
     historical_dates = [
-        value
-        for request in existing_requests
-        for value in (request.start_date, request.end_date)
+        value for request in existing_requests for value in (request.start_date, request.end_date)
     ]
     tracking_start = min([request_start, *historical_dates])
     tracking_end = max([request_end, *historical_dates])

@@ -10,9 +10,6 @@
 - question: Show my leave balance
   expected_intent: leave_data
   expected_behavior: response
-- question: Explain my loss of pay
-  expected_intent: lop_analysis
-  expected_behavior: response
 - question: Update phone to +1-555-0109
   expected_intent: profile_update
   expected_behavior: confirmation

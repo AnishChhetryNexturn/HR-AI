@@ -146,7 +146,6 @@ def test_core_feature_plugins_run_with_mock_data() -> None:
         ("Hello", "welcome"),
         ("Am I eligible for 2 days of annual leave?", "leave_eligibility"),
         ("Show my leave balance", "leave_data"),
-        ("Explain my loss of pay", "lop_analysis"),
         ("Update phone to +1-555-0199", "profile_update"),
         ("What is the medical leave policy?", "policy_qa"),
     )
@@ -179,7 +178,6 @@ def test_leave_data_response_is_readable_and_does_not_expose_json() -> None:
     assert "Personal: 5 days available (1 day used)" in response
     assert "Annual: 12 days available (6 days used)" in response
     assert "Compensatory Off: 0 days available (0 days used)" in response
-    assert "Loss Of Pay: 0 days available (0 days used)" in response
     assert "Optional Holiday: 0 days available (0 days used)" in response
     assert "Annual: 2 days requested, Dec 10, 2026 to Dec 11, 2026" in response
     assert '"balances"' not in response
@@ -215,20 +213,6 @@ def test_phone_update_phrase_pauses_for_confirmation_before_writing() -> None:
     assert container.llm.calls == []
 
 
-def test_disabled_lop_request_explains_missing_payroll_integration() -> None:
-    container = make_container()
-    container.settings.features["lop_analysis"] = False
-    graph = build_main_graph(container)
-    result = graph.invoke(
-        {"employee_id": "E1001", "message": "Explain my LOP for this month"},
-        {"configurable": {"thread_id": "disabled-lop"}},
-    )
-
-    assert result["intent"] == "out_of_scope"
-    assert "Zoho Payroll and payslip data are not connected" in result["response"]
-    assert container.llm.calls == []
-
-
 def test_welcome_lists_available_actions_without_script_placeholders() -> None:
     container = make_container()
     result = build_main_graph(container).invoke(
@@ -240,7 +224,24 @@ def test_welcome_lists_available_actions_without_script_placeholders() -> None:
     assert "prepare leave requests and submit them" in result["response"]
     assert "check-in or check-out" in result["response"]
     assert "[Employee Name]" not in result["response"]
-    assert "LOP" not in result["response"]
+
+
+def test_common_greetings_get_welcome_and_capabilities_without_llm_routing() -> None:
+    container = make_container()
+    graph = build_main_graph(container)
+
+    for index, message in enumerate(("hi", "hey", "good morning", "how are you?")):
+        result = graph.invoke(
+            {"employee_id": "E1001", "message": message},
+            {"configurable": {"thread_id": f"greeting-{index}"}},
+        )
+
+        assert result["intent"] == "welcome"
+        assert "I'm your HR assistant" in result["response"]
+        assert "answer HR policy questions" in result["response"]
+        assert "What would you like help with?" in result["response"]
+
+    assert container.llm.calls == []
 
 
 def test_leave_eligibility_response_uses_plain_language() -> None:
@@ -261,6 +262,30 @@ def test_chat_leave_parser_handles_abbreviated_month_ranges() -> None:
 
     assert draft.clarification is None
     assert [day.leave_date for day in draft.days] == [date(2026, 11, 26), date(2026, 11, 27)]
+
+
+def test_chat_leave_request_accepts_ordinal_date_follow_up(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "hr_ai.application.features.leave_request.tools._organization_today",
+        lambda _services: date(2026, 11, 26),
+    )
+    container = make_container()
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "ordinal-date-follow-up"}}
+    initial = graph.invoke(
+        {"employee_id": "E1001", "message": "Apply for annual leave"},
+        config,
+    )
+    assert "What date or date range" in initial["response"]
+    router_call_count = sum(role == "router" for role, _prompt in container.llm.calls)
+
+    result = graph.invoke({"message": "4th december"}, config)
+    snapshot = graph.get_state(config)
+
+    assert result["intent"] == "leave_request"
+    assert snapshot.tasks[0].interrupts[0].value["start_date"] == "2026-12-04"
+    assert snapshot.tasks[0].interrupts[0].value["end_date"] == "2026-12-04"
+    assert sum(role == "router" for role, _prompt in container.llm.calls) == router_call_count
 
 
 def test_chat_leave_request_collects_details_and_requires_confirmation() -> None:

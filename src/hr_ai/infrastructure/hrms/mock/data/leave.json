@@ -4,7 +4,6 @@
     {"employee_id": "E1001", "leave_type": "personal", "available_days": 5, "used_days": 1},
     {"employee_id": "E1001", "leave_type": "compensatory_off", "available_days": 0, "used_days": 0},
     {"employee_id": "E1001", "leave_type": "annual", "available_days": 12, "used_days": 6},
-    {"employee_id": "E1001", "leave_type": "loss_of_pay", "available_days": 0, "used_days": 0},
     {"employee_id": "E1001", "leave_type": "optional_holiday", "available_days": 0, "used_days": 0}
   ],
   "requests": [

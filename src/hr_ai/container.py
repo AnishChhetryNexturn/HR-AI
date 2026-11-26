@@ -1,6 +1,5 @@
 """Composition root: the only module that selects concrete adapters."""
 
-import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,14 +13,12 @@ from hr_ai.domain.ports.leave_repo import LeaveRepository
 from hr_ai.domain.ports.llm_provider import LLMProvider
 from hr_ai.domain.ports.oauth_login import OAuthLogin
 from hr_ai.domain.ports.org_graph import OrganizationGraph
-from hr_ai.domain.ports.payroll_repo import PayrollRepository
 from hr_ai.domain.ports.policy_retriever import PolicyRetriever
 from hr_ai.domain.rules.rule_engine import LeaveRuleEngine
 from hr_ai.domain.rules.rule_loader import load_yaml_model
 from hr_ai.domain.rules.rule_models import FieldPolicy, LeaveRules, RetrievalRules
 from hr_ai.domain.services.change_validator import ChangeValidator
 from hr_ai.domain.services.eligibility_service import EligibilityService
-from hr_ai.domain.services.lop_analyzer import LopAnalyzer
 from hr_ai.infrastructure.auth.jwt_auth import JwtAuthenticator
 from hr_ai.infrastructure.auth.mock_auth import MockAuthenticator
 from hr_ai.infrastructure.auth.zoho_people_oauth import ZohoPeopleOAuthAuthenticator
@@ -29,14 +26,13 @@ from hr_ai.infrastructure.hrms.mock.attendance import MockAttendanceRepository
 from hr_ai.infrastructure.hrms.mock.employee import MockEmployeeRepository
 from hr_ai.infrastructure.hrms.mock.leave import MockLeaveRepository
 from hr_ai.infrastructure.hrms.mock.org_graph import MockOrganizationGraph
-from hr_ai.infrastructure.hrms.mock.payroll import MockPayrollRepository
 from hr_ai.infrastructure.hrms.zoho_people.attendance import ZohoAttendanceRepository
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 from hr_ai.infrastructure.hrms.zoho_people.employee import ZohoEmployeeRepository
 from hr_ai.infrastructure.hrms.zoho_people.leave import ZohoLeaveRepository
-from hr_ai.infrastructure.hrms.zoho_people.payroll import ZohoPayrollRepository
 from hr_ai.infrastructure.llm.factory import create_llm
 from hr_ai.infrastructure.llm.fake_llm import FakeLLM, parse_scripted_responses
+from hr_ai.infrastructure.llm.gemini_llm import GeminiLLM
 from hr_ai.infrastructure.llm.ollama_llm import OllamaLLM
 from hr_ai.infrastructure.observability.logging import configure_logging
 from hr_ai.infrastructure.persistence.checkpointer import create_checkpointer
@@ -47,7 +43,6 @@ from hr_ai.infrastructure.retrieval.pgvector.retriever import PgVectorPolicyRetr
 from hr_ai.settings import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -58,7 +53,6 @@ class RuntimeContainer:
     employee_repo: EmployeeRepository
     leave_repo: LeaveRepository
     attendance_repo: AttendanceRepository
-    payroll_repo: PayrollRepository
     policy_retriever: PolicyRetriever
     llm: LLMProvider
     auditor: Auditor
@@ -70,7 +64,6 @@ class RuntimeContainer:
     field_policy: FieldPolicy
     retrieval_rules: RetrievalRules
     eligibility: EligibilityService
-    lop_analyzer: LopAnalyzer
     change_validator: ChangeValidator
     config_dir: Path
 
@@ -93,14 +86,6 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
     zoho_auth: ZohoPeopleOAuthAuthenticator | None = None
     oauth_login: OAuthLogin | None = None
     auth_name = _adapter_name(settings, "auth")
-    if auth_name == "zoho_accounts" or not settings.features.get("payroll", True):
-        if settings.features.get("payroll", True):
-            logger.warning(
-                "Disabling demo payroll and LOP features because no Zoho Payroll "
-                "integration is configured"
-            )
-        settings.features["payroll"] = False
-        settings.features["lop_analysis"] = False
     if auth_name == "mock":
         mock_employee_id = settings.auth.get("mock_employee_id")
         if not mock_employee_id:
@@ -177,10 +162,6 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
             list_config("scheduled_statuses"),
         ),
     }
-    payroll_factories: dict[str, Any] = {
-        "mock": MockPayrollRepository,
-        "zoho_people": ZohoPayrollRepository,
-    }
 
     def construct(registry: dict[str, Any], key: str, **kwargs: Any) -> Any:
         name = _adapter_name(settings, key)
@@ -193,7 +174,6 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
     employee_repo = construct(employee_factories, "employee_repo")
     leave_repo = construct(leave_factories, "leave_repo")
     attendance_repo = construct(attendance_factories, "attendance_repo")
-    payroll_repo = construct(payroll_factories, "payroll_repo")
     retriever_factories: dict[str, Any] = {
         "in_memory": InMemoryPolicyRetriever,
         "pgvector": PgVectorPolicyRetriever,
@@ -208,15 +188,21 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
         **retriever_kwargs,
     )
     llm_provider = _adapter_name(settings, "llm_provider")
+
+    def models_for(provider: str) -> dict[str, str]:
+        return {
+            role: model[provider] for role, model in settings.models.items() if provider in model
+        }
+
     llm_factories: dict[str, Any] = {
         "fake": FakeLLM,
         "ollama": lambda _scripted: OllamaLLM(
             base_url=settings.llm.get("ollama_base_url", "http://localhost:11434"),
-            models={
-                role: model["name"]
-                for role, model in settings.models.items()
-                if model.get("provider") == "ollama"
-            },
+            models=models_for("ollama"),
+        ),
+        "gemini": lambda _scripted: GeminiLLM(
+            api_key=settings.gemini.get("api_key", ""),
+            models=models_for("gemini"),
         ),
     }
     llm = create_llm(
@@ -265,7 +251,6 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
         employee_repo=employee_repo,
         leave_repo=leave_repo,
         attendance_repo=attendance_repo,
-        payroll_repo=payroll_repo,
         policy_retriever=policy_retriever,
         llm=llm,
         auditor=auditor,
@@ -277,7 +262,6 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
         field_policy=field_policy,
         retrieval_rules=retrieval_rules,
         eligibility=EligibilityService(LeaveRuleEngine(leave_rules)),
-        lop_analyzer=LopAnalyzer(),
         change_validator=ChangeValidator(field_policy),
         config_dir=config_dir,
     )

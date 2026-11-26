@@ -4,7 +4,6 @@ adapters:
   employee_repo: mock
   leave_repo: mock
   attendance_repo: mock
-  payroll_repo: mock
   policy_retriever: in_memory
   llm_provider: fake
   auditor: memory
@@ -16,16 +15,18 @@ auth:
   jwt_secret: ${HR_AI_JWT_SECRET:-}
 models:
   router:
-    provider: ollama
-    name: ${HR_AI_ROUTER_MODEL:-gemma3:1b}
+    ollama: ${HR_AI_ROUTER_MODEL:-gemma3:1b}
+    gemini: ${HR_AI_ROUTER_GEMINI_MODEL:-gemini-3.5-flash-lite}
   answer:
-    provider: ollama
-    name: ${HR_AI_ANSWER_MODEL:-gemma3:1b}
+    ollama: ${HR_AI_ANSWER_MODEL:-gemma3:1b}
+    gemini: ${HR_AI_ANSWER_GEMINI_MODEL:-gemini-3.5-flash-lite}
   verifier:
-    provider: ollama
-    name: ${HR_AI_VERIFIER_MODEL:-gemma3:1b}
+    ollama: ${HR_AI_VERIFIER_MODEL:-gemma3:1b}
+    gemini: ${HR_AI_VERIFIER_GEMINI_MODEL:-gemini-3.5-flash-lite}
 llm:
   ollama_base_url: ${HR_AI_OLLAMA_BASE_URL:-http://localhost:11434}
+gemini:
+  api_key: ${HR_AI_GEMINI_API_KEY:-}
 zoho:
   accounts_url: ${HR_AI_ZOHO_ACCOUNTS_URL:-https://accounts.zoho.in}
   people_url: ${HR_AI_ZOHO_PEOPLE_URL:-https://people.zoho.in}
@@ -56,7 +57,6 @@ zoho:
     personal: Casual Leave
     compensatory_off: Compensatory Off
     annual: Earned Leave
-    loss_of_pay: Loss Of Pay
     optional_holiday: Optional Holiday
   attendance:
     timezone: ${HR_AI_ORG_TIMEZONE:-Asia/Kolkata}
@@ -76,11 +76,9 @@ features:
   leave_data: true
   leave_request: true
   attendance_action: true
-  lop_analysis: true
   profile_update: true
   policy_qa: true
   out_of_scope: true
-  payroll: true
 logging:
   level: INFO
   mask_pii: true
@@ -89,5 +87,3 @@ logging:
     - \b(?:\+?\d[\d ()-]{7,}\d)\b
 database:
   url: ${HR_AI_DATABASE_URL:-postgresql://hr_ai:hr_ai@localhost:5432/hr_ai}
-payroll:
-  default_period: "2026-10"

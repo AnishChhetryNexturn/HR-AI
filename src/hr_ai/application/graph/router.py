@@ -85,7 +85,10 @@ def _looks_like_leave_follow_up(message: str, services: RuntimeServices) -> bool
         r"today|tomorrow|morning|afternoon|first half|second half|"
         r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
         r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|"
-        r"dec(?:ember)?)\s+\d{1,2})\b",
+        r"dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?|"
+        r"\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|"
+        r"apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|"
+        r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?))\b",
         message,
         re.IGNORECASE,
     ):

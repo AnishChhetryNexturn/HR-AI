@@ -19,7 +19,6 @@ from hr_ai.container import RuntimeContainer
 from hr_ai.domain.entities.attendance import AttendanceEntry, AttendanceRecord
 from hr_ai.domain.entities.employee import Employee
 from hr_ai.domain.entities.leave import LeaveBalance, LeaveDay, LeaveDuration, LeaveRequest
-from hr_ai.domain.entities.payslip import Payslip
 from hr_ai.domain.errors import ConflictError, NotFoundError
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import (
@@ -38,11 +37,6 @@ def _employee_id(
     credentials: HTTPAuthorizationCredentials | None,
 ) -> str:
     return authenticate_employee(get_container(request), credentials, request)
-
-
-def _require_payroll(request: Request) -> None:
-    if not get_container(request).settings.features.get("payroll", True):
-        raise HTTPException(status_code=404, detail="Payroll is not enabled for this workspace")
 
 
 def _leave_display_name(container: RuntimeContainer, leave_type: str) -> str:
@@ -331,38 +325,3 @@ def check_out(
 ) -> AttendanceEntry:
     """Submit and verify a confirmed Zoho People check-out."""
     return _submit_attendance_punch("check_out", body, request, credentials)
-
-
-@router.get("/payslip/{period}", response_model=Payslip)
-@router.get("/payroll/{period}", response_model=Payslip, include_in_schema=False)
-def get_payslip(
-    period: str,
-    request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> Payslip:
-    """Get the authenticated employee's payslip for a period."""
-    _require_payroll(request)
-    container = get_container(request)
-    employee_id = _employee_id(request, credentials)
-    try:
-        return container.payroll_repo.get_payslip(employee_id, period)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-
-@router.get("/payslip", response_model=Payslip)
-def get_current_payslip(
-    request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> Payslip:
-    """Get the configured default-period payslip for the authenticated employee."""
-    _require_payroll(request)
-    container = get_container(request)
-    employee_id = _employee_id(request, credentials)
-    period = container.settings.payroll.get("default_period")
-    if period is None:
-        raise HTTPException(status_code=500, detail="A payroll default_period must be configured")
-    try:
-        return container.payroll_repo.get_payslip(employee_id, period)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc

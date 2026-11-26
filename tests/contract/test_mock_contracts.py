@@ -7,7 +7,6 @@ from hr_ai.infrastructure.hrms.mock.attendance import MockAttendanceRepository
 from hr_ai.infrastructure.hrms.mock.employee import MockEmployeeRepository
 from hr_ai.infrastructure.hrms.mock.leave import MockLeaveRepository
 from hr_ai.infrastructure.hrms.mock.org_graph import MockOrganizationGraph
-from hr_ai.infrastructure.hrms.mock.payroll import MockPayrollRepository
 from hr_ai.infrastructure.llm.fake_llm import FakeLLM
 from hr_ai.infrastructure.persistence.memory_auditor import MemoryAuditor
 from hr_ai.infrastructure.retrieval.in_memory.retriever import InMemoryPolicyRetriever
@@ -20,7 +19,6 @@ from tests.contract.base import (
     LLMProviderContract,
     OAuthLoginContract,
     OrganizationGraphContract,
-    PayrollRepositoryContract,
     PolicyRetrieverContract,
 )
 
@@ -32,7 +30,6 @@ def test_hrms_mock_adapters_satisfy_port_contracts() -> None:
     EmployeeRepositoryContract.verify(employees)
     LeaveRepositoryContract.verify(MockLeaveRepository())
     AttendanceRepositoryContract.verify(MockAttendanceRepository())
-    PayrollRepositoryContract.verify(MockPayrollRepository())
     OrganizationGraphContract.verify(
         MockOrganizationGraph(
             {

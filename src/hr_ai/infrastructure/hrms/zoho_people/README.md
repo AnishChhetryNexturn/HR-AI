@@ -19,8 +19,5 @@ context (HTTPS or localhost). Existing leave entries with unsupported daily
 durations are listed with their total duration and date range, without
 per-day details.
 
-Payroll is not integrated. When Zoho Accounts is selected, the demo payslip and
-LOP analysis are disabled to prevent mock compensation data from being shown
-alongside real employee data. This adapter is intended for local demos, not
-public hosting; OAuth tokens and sessions are held in memory and are lost when
-the server restarts.
+This adapter is intended for local demos, not public hosting; OAuth tokens and
+sessions are held in memory and are lost when the server restarts.

@@ -115,9 +115,6 @@
       .metric { padding: 20px; border-radius: 12px; background: #f6f8f6; }
       .metric-label { color: var(--muted); font-size: 10px; }
       .metric-value { margin-top: 9px; font-size: 23px; font-weight: 750; letter-spacing: -.04em; }
-      .payslip-total { margin-top: 16px; padding: 22px; border-radius: 13px; color: white; background: var(--green-dark); }
-      .payslip-total span { color: rgba(255,255,255,.7); font-size: 11px; }
-      .payslip-total strong { display: block; margin-top: 5px; font-size: 30px; letter-spacing: -.05em; }
       .chat-layout { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 16px; height: min(650px, calc(100vh - 190px)); min-height: 470px; }
       .chat-panel { display: flex; min-height: 0; flex-direction: column; padding: 0; overflow: hidden; }
       .chat-top { display: flex; align-items: center; gap: 10px; padding: 16px 19px; border-bottom: 1px solid var(--line); }
@@ -221,7 +218,6 @@
           <button data-page="profile"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 20c.7-3.1 3.3-5 7-5s6.3 1.9 7 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>My Profile</button>
           <button data-page="leave"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5.5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 3.5v4M16.5 3.5v4M3.5 10h17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Leave</button>
           <button data-page="attendance"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19.5h16M6.5 16V10m5.5 6V5m5.5 11v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Attendance</button>
-          <button data-page="payroll"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="14" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 9h17M7 14h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Payroll</button>
         </nav>
         <div class="sidebar-bottom">
           <div class="help-card"><strong>Need a hand?</strong><p>Your HR assistant can help with policies, leave, and more.</p><button class="text-button" data-go="assistant">Ask the assistant →</button></div>
@@ -238,11 +234,10 @@
       </main>
     </div>
     <script>
-      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, dailyEntries: [], payslip: null, payrollEnabled: true, authRequired: false, busy: false, leaveSelections: [], leavePreview: null };
+      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, dailyEntries: [], authRequired: false, busy: false, leaveSelections: [], leavePreview: null };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
         days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
-        pay: '<svg viewBox="0 0 24 24" fill="none"><path d="M4 7.5h16v11H4zM4 10h16M8 14h3" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></svg>',
         sparkle: '<svg viewBox="0 0 24 24" fill="none"><path d="m12 3 1.7 6.3L20 11l-6.3 1.7L12 19l-1.7-6.3L4 11l6.3-1.7L12 3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" fill="currentColor"/></svg>'
       };
       const threadKey = "hr-ai-demo-thread";
@@ -271,10 +266,6 @@
       }
       function safe(value) {
         return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
-      }
-      function money(amount, currency) {
-        try { return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || "USD", maximumFractionDigits: 0 }).format(amount || 0); }
-        catch { return `${currency || ""} ${Number(amount || 0).toLocaleString()}`; }
       }
       function initials(name) { return (name || "HR").split(/\s+/).slice(0, 2).map((part) => part[0] || "").join("").toUpperCase(); }
       function showNotice(message, error = false) {
@@ -312,12 +303,11 @@
           <div class="grid stats">
             <article class="card stat-card"><div class="stat-top"><span>Leave available</span><span class="stat-icon">${icons.leave}</span></div><div class="stat-value">${totalLeave} <small style="font-size:12px;font-weight:600">days</small></div><div class="stat-foot">Across your leave categories</div></article>
             <article class="card stat-card"><div class="stat-top"><span>Days present</span><span class="stat-icon">${icons.days}</span></div><div class="stat-value">${present}</div><div class="stat-foot">${attendancePercent === null ? "Attendance summary" : `${attendancePercent}% of scheduled days`}</div></article>
-            ${state.payrollEnabled ? `<article class="card stat-card"><div class="stat-top"><span>Net pay</span><span class="stat-icon">${icons.pay}</span></div><div class="stat-value" style="font-size:23px">${state.payslip ? money(state.payslip.net_pay, state.payslip.currency) : "—"}</div><div class="stat-foot">${state.payslip ? `Pay period ${safe(state.payslip.period)}` : "Latest configured period"}</div></article>` : ""}
             <article class="card stat-card"><div class="stat-top"><span>Requests on record</span><span class="stat-icon">${icons.days}</span></div><div class="stat-value">${state.requests.length}</div><div class="stat-foot">Your leave request history</div></article>
           </div>
           <div class="grid dash-grid">
             <article class="card">${cardHead("Your leave balance", "A simple breakdown of your available days", '<span class="pill">Updated just now</span>')}<div class="leave-list">${leaveRows || '<div class="empty">No balances available.</div>'}</div></article>
-            <article class="card quick-assistant"><div class="assistant-orb">${icons.sparkle}</div><h2>Have a question?</h2><p>Your HR assistant can help you understand policies, check leave eligibility, and ${state.payrollEnabled ? "explain your pay." : "update your profile."}</p><button class="assistant-link" data-go="assistant">Chat with your assistant&nbsp; →</button></article>
+            <article class="card quick-assistant"><div class="assistant-orb">${icons.sparkle}</div><h2>Have a question?</h2><p>Your HR assistant can help with policies, leave, attendance, and profile updates.</p><button class="assistant-link" data-go="assistant">Chat with your assistant&nbsp; →</button></article>
           </div>
           <article class="card recent-card">${cardHead("Recent leave requests", "Your latest requests")}<div class="request-list">${requests}</div></article>`;
       }
@@ -481,27 +471,18 @@
             <div style="margin-top:22px"><div class="leave-row-head"><span>Attendance rate</span><span>${record.scheduled_days ? `${ratio}%` : "—"}</span></div><div class="progress" style="height:9px"><span style="width:${ratio}%"></span></div></div>
           </article>`;
       }
-      function renderPayroll() {
-        const slip = state.payslip || {};
-        const details = [["Gross pay", money(slip.gross_pay, slip.currency)], ["Deductions", money(slip.deductions, slip.currency)], ["Net pay", money(slip.net_pay, slip.currency)]];
-        return `${pageHeading("Compensation", "Payroll", "A summary of your latest configured payslip.")}
-          <article class="card" style="max-width:680px">${cardHead(`Pay period ${safe(slip.period || "—")}`, "Payroll summary", '<span class="pill">Demo data</span>')}
-            <div class="grid metric-grid">${details.slice(0, 2).map(([label, value]) => `<div class="metric"><div class="metric-label">${label}</div><div class="metric-value" style="font-size:20px">${value}</div></div>`).join("")}<div class="metric"><div class="metric-label">Currency</div><div class="metric-value" style="font-size:20px">${safe(slip.currency || "—")}</div></div></div>
-            <div class="payslip-total"><span>Net pay</span><strong>${safe(details[2][1])}</strong></div>
-          </article>`;
-      }
       function renderChat() {
         const chatMessages = chatHistory.length ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${safe(item.text)}${item.citations?.length ? `<div class="message-note">Sources: ${item.citations.map(safe).join(", ")}</div>` : ""}</div>`).join("") : `<div class="message assistant">Hi ${safe((state.profile?.name || "there").split(" ")[0])}! I can answer policy questions, check leave balances, help submit leave requests, update your profile with your confirmation, and help with check-in or check-out using your location. What would you like to do?</div>`;
         return `${pageHeading("Here to help", "AI Assistant", "Ask a question in plain language. Profile changes will always ask for your confirmation first.")}
           <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">People Assistant</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> ${state.authRequired ? "Connected · Zoho People" : "Available · Demo mode"}</div></div></div>
             <div class="chat-log" id="chat-log">${chatMessages}</div>
-            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="What is the medical leave policy?">Medical leave policy</button><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Apply my leave">Apply for leave</button><button type="button" class="suggestion" data-prompt="Check me in">Check in</button><button type="button" class="suggestion" data-prompt="Check me out">Check out</button>${state.payrollEnabled ? '<button type="button" class="suggestion" data-prompt="Explain my LOP">Explain my LOP</button>' : ""}</div>
+            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="What is the medical leave policy?">Medical leave policy</button><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Apply my leave">Apply for leave</button><button type="button" class="suggestion" data-prompt="Check me in">Check in</button><button type="button" class="suggestion" data-prompt="Check me out">Check out</button></div>
             <form class="chat-form" id="chat-form"><input id="chat-input" autocomplete="off" placeholder="Ask your HR assistant…" aria-label="Message"><button class="send-button" id="send-button" aria-label="Send message"><svg viewBox="0 0 24 24" fill="none"><path d="m4 4 16 8-16 8 3-8-3-8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></form></section>
-            <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="What is the medical leave policy?">What is the medical leave policy?</button><button type="button" class="prompt-item" data-prompt="How much annual leave do I have?">How much annual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button>${state.payrollEnabled ? '<button type="button" class="prompt-item" data-prompt="Explain my LOP for this month">Explain my LOP</button>' : ""}</div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
+            <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="What is the medical leave policy?">What is the medical leave policy?</button><button type="button" class="prompt-item" data-prompt="How much annual leave do I have?">How much annual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button></div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
       }
       function renderPage() {
         const content = document.getElementById("content");
-        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance, payroll: renderPayroll };
+        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance };
         const balanceError = state.balanceError
           ? `<article class="card" role="alert"><p class="subhead">Leave balances couldn't be loaded: ${safe(state.balanceError)}</p><button class="assistant-link" data-retry-balances>Retry leave balances</button></article>`
           : "";
@@ -603,17 +584,14 @@
             return;
           }
           state.authRequired = auth.login_required;
-          state.payrollEnabled = auth.payroll_enabled;
-          document.querySelector('[data-page="payroll"]').hidden = !state.payrollEnabled;
           const balancesPromise = api("/leave/balances").then(
             (balances) => ({ balances, error: null }),
             (error) => ({ balances: null, error: error.message })
           );
-          const [profile, balanceResult, requests, attendance, dailyEntries, payslip] = await Promise.all([
-            api("/me"), balancesPromise, api("/leave/requests"), api("/attendance"), api("/attendance/today"),
-            state.payrollEnabled ? api("/payslip") : Promise.resolve(null)
+          const [profile, balanceResult, requests, attendance, dailyEntries] = await Promise.all([
+            api("/me"), balancesPromise, api("/leave/requests"), api("/attendance"), api("/attendance/today")
           ]);
-          Object.assign(state, { profile, requests, attendance, dailyEntries, payslip });
+          Object.assign(state, { profile, requests, attendance, dailyEntries });
           state.balances = balanceResult.balances || [];
           state.balanceError = balanceResult.error;
           updateHeader();

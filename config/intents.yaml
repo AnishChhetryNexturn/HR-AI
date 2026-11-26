@@ -18,12 +18,25 @@ intents:
     examples:
       - hello
       - hi
+      - hey
       - good morning
+      - good afternoon
+      - good evening
+      - how are you
       - what can you help me with
       - what can you do
+      - what HR services can you help with
     direct_examples:
+      - hello
+      - hi
+      - hey
+      - good morning
+      - good afternoon
+      - good evening
+      - how are you
       - what can you help me with
       - what can you do
+      - what HR services can you help with
   leave_request:
     examples:
       - apply for leave
@@ -66,15 +79,6 @@ intents:
     examples:
       - show my leave balance
       - list my leave requests
-  lop_analysis:
-    examples:
-      - explain my loss of pay
-      - calculate unpaid days
-    direct_examples:
-      - explain my lop
-      - explain my loss of pay
-      - calculate unpaid days
-    unavailable_response: "LOP estimates are unavailable in this demo because Zoho Payroll and payslip data are not connected. Please ask HR for an official calculation."
   profile_update:
     examples:
       - update my phone number

@@ -36,7 +36,6 @@ class AuthStatusResponse(BaseModel):
 
     login_required: bool
     authenticated: bool
-    payroll_enabled: bool = True
 
 
 class LeaveBalanceResponse(LeaveBalance):

@@ -19,7 +19,8 @@ def welcome_message(services: RuntimeServices) -> str:
         capabilities.append("help update your profile after you review and confirm the change")
     if not capabilities:
         return (
-            "Hi! I can help with the HR services enabled for your organization. What do you need?"
+            "Hi! I'm your HR assistant. I can help with the HR services enabled for your "
+            "organization. What would you like help with?"
         )
     actions = "; ".join(capabilities)
-    return f"Hi! I can {actions}. What would you like help with?"
+    return f"Hi! I'm your HR assistant. I can {actions}. What would you like help with?"

@@ -167,13 +167,19 @@ with Zoho.
 `message`. The default mock
 authenticator uses employee `E1001`. Run `hr-ai-chat` (or
 `python -m hr_ai.interfaces.cli.chat`) for an interactive local session. The
+chat responds to greetings and capability questions with the HR services enabled
+in the current configuration.
 profile, leave, and attendance actions pause for confirmation before writing
 to the configured HRMS adapter.
 
-The default provider is a fake model for an offline demo. For an actual local
-AI model, install Ollama, run `ollama pull gemma3:1b`, and set
-`HR_AI_LLM_PROVIDER=ollama` in `.env`. Ollama must be running locally; no AI API
-key is required. `HR_AI_FAKE_LLM_SCRIPT` can instead script fake model responses.
+The default provider is a fake model for an offline demo. To use Ollama, install
+it, run `ollama pull gemma3:1b`, and set `HR_AI_LLM_PROVIDER=ollama` in `.env`.
+To use Gemini, set `HR_AI_LLM_PROVIDER=gemini` and `HR_AI_GEMINI_API_KEY` in
+`.env`; the default model for each role is `gemini-3.5-flash-lite`. Model IDs can be
+overridden per role with `HR_AI_ROUTER_GEMINI_MODEL`,
+`HR_AI_ANSWER_GEMINI_MODEL`, and `HR_AI_VERIFIER_GEMINI_MODEL`. Keep API keys
+private. Gemini prompts are sent to Google's API; use it with HR data only when
+approved by your organization. `HR_AI_FAKE_LLM_SCRIPT` can script fake responses.
 Configuration values such as the database URL, environment, logging level,
 provider, and secrets are read from `.env` or environment variables.
 
@@ -199,8 +205,6 @@ The app exposes authenticated HR resources:
 | `GET /attendance/today` | Today's attendance punches |
 | `POST /attendance/check-in` | Submit and verify a GPS-tagged check-in |
 | `POST /attendance/check-out` | Submit and verify a GPS-tagged check-out |
-| `GET /payslip` | Payslip for the configured default period |
-| `GET /payslip/{period}` | Payslip for a selected period |
 | `POST /chat` | HR conversation or confirmation of a leave, attendance, or profile action |
 
 Interactive API documentation is available at `http://localhost:8000/docs`.
@@ -306,21 +310,21 @@ organization for local testing:
 
 The app keeps Zoho tokens and login sessions in process memory; users must sign
 in again after a restart. This is for local demos only, not public hosting.
-There is no Zoho Payroll adapter: selecting Zoho Accounts automatically hides
-the demo payslip and disables LOP analysis to avoid showing mock compensation
-data to real employees. Profile updates, leave requests, and attendance punches
-require explicit confirmation before writes to Zoho. Attendance punches also
-require current browser location.
+Profile updates, leave requests, and attendance punches require explicit
+confirmation before writes to Zoho. Attendance punches also require current
+browser location.
 
 Never commit `.env` or paste credentials into chat. `.env.example` contains
 placeholders and safe local defaults; copy it to `.env` and keep real OAuth
 credentials only in that untracked file or in environment variables.
 
-Set `HR_AI_LLM_PROVIDER=ollama` in `.env` to use local Ollama; otherwise the
-scriptable fake model remains selected. `config/app.local.yaml` is a local
-configuration override example. Model-role names, retrieval thresholds,
-feature flags, field policy, intent examples, leave rules, and prompt templates
-are externalized under `config/`.
+Set `HR_AI_LLM_PROVIDER` to `fake`, `ollama`, or `gemini` to select a provider.
+The `LLMProvider` protocol is the extension point for other model providers:
+implement `generate(role, prompt)`, add the provider factory in
+`src/hr_ai/container.py`, and configure its per-role model IDs in `config/app.yaml`.
+`config/app.local.yaml` is a local configuration override example. Model-role
+names, retrieval thresholds, feature flags, field policy, intent examples, leave
+rules, and prompt templates are externalized under `config/`.
 
 ## Add an adapter
 

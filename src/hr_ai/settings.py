@@ -25,12 +25,12 @@ class Settings(BaseSettings):
     auth: dict[str, str] = Field(default_factory=dict, repr=False)
     models: dict[str, dict[str, str]] = Field(default_factory=dict)
     llm: dict[str, str] = Field(default_factory=dict)
+    gemini: dict[str, str] = Field(default_factory=dict, repr=False)
     zoho: dict[str, Any] = Field(default_factory=dict, repr=False)
     retrieval: dict[str, float | int] = Field(default_factory=dict)
     features: dict[str, bool] = Field(default_factory=dict)
     logging: dict[str, str | bool | list[str]] = Field(default_factory=dict)
     database: dict[str, str] = Field(default_factory=dict)
-    payroll: dict[str, str] = Field(default_factory=dict)
     conversation_history_limit: int = Field(default=8, ge=0)
     config_dir: str = "config"
 

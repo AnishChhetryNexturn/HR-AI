@@ -7,7 +7,6 @@ from hr_ai.container import build_container
 from hr_ai.domain.errors import ConflictError, IntegrationError
 from hr_ai.infrastructure.auth.mock_oauth_login import MockOAuthLogin
 from hr_ai.interfaces.api.main import create_app
-from hr_ai.settings import Settings
 
 
 def test_chat_endpoint_and_interrupt_resume() -> None:
@@ -65,17 +64,6 @@ def test_chat_refuses_to_resume_another_employees_thread() -> None:
         json={"thread_id": "owned-thread", "resume_payload": True},
     )
     assert response.status_code == 403
-
-
-def test_zoho_auth_disables_mock_payroll_and_lop_features() -> None:
-    settings = Settings.from_yaml()
-    settings.adapters["auth"] = "zoho_accounts"
-    settings.zoho["client_id"] = "test-client"
-    settings.zoho["client_secret"] = "test-secret"
-    container = build_container(settings)
-
-    assert container.settings.features["payroll"] is False
-    assert container.settings.features["lop_analysis"] is False
 
 
 def test_browser_oauth_routes_validate_state_and_manage_http_only_cookies() -> None:
@@ -136,6 +124,28 @@ def test_external_service_failures_return_safe_diagnostics() -> None:
     }
 
 
+def test_gemini_failures_return_provider_specific_diagnostics() -> None:
+    container = build_container()
+    client = TestClient(create_app(container))
+
+    class FailingGraph:
+        def get_state(self, _config: dict[str, object]) -> object:
+            return type("Snapshot", (), {"values": {}})()
+
+        def invoke(self, *_args: object, **_kwargs: object) -> object:
+            raise IntegrationError(
+                "Gemini request failed for role 'router' with HTTP 403",
+                provider_code="gemini",
+                status_code=403,
+            )
+
+    client.app.state.graph = FailingGraph()
+    response = client.post("/chat", json={"thread_id": "gemini-error", "message": "hello"})
+
+    assert response.status_code == 502
+    assert "Gemini rejected the API key" in response.json()["detail"]
+
+
 def test_demo_hr_read_apis() -> None:
     container = build_container()
     client = TestClient(create_app(container))
@@ -151,8 +161,10 @@ def test_demo_hr_read_apis() -> None:
     assert client.get("/auth/status").json() == {
         "login_required": False,
         "authenticated": True,
-        "payroll_enabled": True,
     }
+    assert client.get("/payslip").status_code == 404
+    assert client.get("/payslip/2026-10").status_code == 404
+    assert client.get("/payroll/2026-09").status_code == 404
     assert client.get("/profile").json()["name"] == "Alex Morgan"
 
     balances = client.get("/leave/balances")
@@ -162,7 +174,6 @@ def test_demo_hr_read_apis() -> None:
         "personal",
         "compensatory_off",
         "annual",
-        "loss_of_pay",
         "optional_holiday",
     }
     assert {item["display_name"] for item in balances.json()} == {
@@ -170,7 +181,6 @@ def test_demo_hr_read_apis() -> None:
         "Casual Leave",
         "Compensatory Off",
         "Earned Leave",
-        "Loss Of Pay",
         "Optional Holiday",
     }
     assert client.get("/leave/balance/bereavement").json()["available_days"] == 0
@@ -180,16 +190,6 @@ def test_demo_hr_read_apis() -> None:
     attendance = client.get("/attendance")
     assert attendance.status_code == 200
     assert attendance.json()["present_days"] == 21
-
-    payslip = client.get("/payslip/2026-10")
-    assert payslip.status_code == 200
-    assert payslip.json()["net_pay"] == 4250
-    assert client.get("/payslip").json()["period"] == "2026-10"
-    assert client.get("/payroll/2026-09").status_code == 404
-
-    container.settings.features["payroll"] = False
-    assert client.get("/auth/status").json()["payroll_enabled"] is False
-    assert client.get("/payslip").status_code == 404
 
 
 def test_employee_can_submit_confirmed_leave_from_the_web_api() -> None:
