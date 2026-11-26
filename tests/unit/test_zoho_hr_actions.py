@@ -157,6 +157,62 @@ def test_zoho_leave_submission_serializes_and_verifies_half_day_session() -> Non
     http_client.close()
 
 
+def test_zoho_leave_cancellation_uses_employee_owned_request_and_verifies_status() -> None:
+    calls: list[tuple[str, str]] = []
+    cancelled = False
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal cancelled
+        calls.append((request.method, request.url.path))
+        if request.method == "PATCH":
+            cancelled = True
+            return httpx.Response(
+                200,
+                json={
+                    "data": {"id": 123},
+                    "message": "Record(s) cancelled successfully.",
+                    "status": "success",
+                },
+            )
+        if request.url.path.endswith("/123"):
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "data": {
+                        "leave_id": "123",
+                        "employee": {"zoho_id": "zoho-record-1"},
+                        "leave_type": {"name": "Earned Leave"},
+                        "from_date": "10-Dec-2026",
+                        "to_date": "11-Dec-2026",
+                        "approval_status": "CANCELLED" if cancelled else "PENDING",
+                        "days": {
+                            "10-Dec-2026": {"leave_count": 1},
+                            "11-Dec-2026": {"leave_count": 1},
+                        },
+                    },
+                },
+            )
+        raise AssertionError(f"Unexpected Zoho endpoint {request.url.path}")
+
+    http_client = httpx.Client(transport=httpx.MockTransport(respond))
+    repository = ZohoLeaveRepository(
+        ZohoPeopleClient(TokenProvider(), "https://people.zoho.in", http_client),
+        {},
+    )
+
+    cancelled = repository.cancel_request("E1001", "123")
+
+    assert cancelled.request_id == "123"
+    assert cancelled.status == "CANCELLED"
+    assert calls == [
+        ("GET", "/people/api/v3/leave-tracker/leaves/123"),
+        ("PATCH", "/people/api/v3/leave-tracker/leaves/123"),
+        ("GET", "/people/api/v3/leave-tracker/leaves/123"),
+    ]
+    http_client.close()
+
+
 def test_zoho_attendance_punches_are_sent_and_verified() -> None:
     records: list[dict[str, object]] = []
     posted: list[dict[str, list[str]]] = []

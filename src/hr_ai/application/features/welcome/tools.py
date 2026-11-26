@@ -10,7 +10,10 @@ def welcome_message(services: RuntimeServices) -> str:
     if features.get("leave_data", False):
         capabilities.append("check leave balances and existing requests")
     if features.get("leave_request", False):
-        capabilities.append("prepare leave requests and submit them after your confirmation")
+        capabilities.append(
+            "request leave for one or more days and cancel eligible future requests after "
+            "your confirmation"
+        )
     if features.get("attendance_action", False):
         capabilities.append(
             "submit check-in or check-out punches using your location after confirmation"

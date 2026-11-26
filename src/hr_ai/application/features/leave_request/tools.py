@@ -38,7 +38,15 @@ _DATE_PATTERN = re.compile(
 _MONTH_RANGE_PATTERN = re.compile(
     r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
     r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-    r"\s+(\d{1,2})\s*(?:to|through|till|[-–—])\s*(\d{1,2})(?:,?\s+(\d{4}))?\b",
+    r"\s+(\d{1,2})(?:st|nd|rd|th)?\s*(?:to|through|till|[-–—])\s*"
+    r"(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b",
+    re.IGNORECASE,
+)
+_DAY_MONTH_RANGE_PATTERN = re.compile(
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s*(?:to|through|till|[-–—])\s*"
+    r"(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|"
+    r"may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|"
+    r"dec(?:ember)?)(?:,?\s+(\d{4}))?\b",
     re.IGNORECASE,
 )
 
@@ -136,16 +144,26 @@ def _leave_type_options(services: RuntimeServices) -> str:
 def _parse_dates(message: str, services: RuntimeServices) -> tuple[list[date], bool]:
     today = _organization_today(services)
     month_range = _MONTH_RANGE_PATTERN.search(message)
-    if month_range:
-        month_name = month_range.group(1)
+    day_month_range = _DAY_MONTH_RANGE_PATTERN.search(message) if month_range is None else None
+    if month_range or day_month_range:
+        if month_range:
+            month_name = month_range.group(1)
+            start_day, end_day, year_value = (
+                month_range.group(2),
+                month_range.group(3),
+                month_range.group(4),
+            )
+        else:
+            assert day_month_range is not None
+            start_day, end_day, month_name, year_value = day_month_range.groups()
         try:
             month = datetime.strptime(month_name, "%b").month
         except ValueError:
             month = datetime.strptime(month_name, "%B").month
-        year = int(month_range.group(4) or today.year)
+        year = int(year_value or today.year)
         try:
-            start = date(year, month, int(month_range.group(2)))
-            end = date(year, month, int(month_range.group(3)))
+            start = date(year, month, int(start_day))
+            end = date(year, month, int(end_day))
         except ValueError:
             return [], True
         if end < start:
@@ -180,6 +198,11 @@ def _parse_dates(message: str, services: RuntimeServices) -> tuple[list[date], b
                 )
             ], False
     return sorted(set(values)), False
+
+
+def parse_leave_date_mentions(message: str, services: RuntimeServices) -> tuple[list[date], bool]:
+    """Parse explicit date mentions for selecting an existing leave request."""
+    return _parse_dates(message, services)
 
 
 def _organization_today(services: RuntimeServices) -> date:

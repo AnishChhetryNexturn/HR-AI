@@ -298,21 +298,25 @@ organization for local testing:
    `zoho.leave_type_names`, and `zoho.attendance` in `config/app.yaml` against
    the field names, leave names, attendance statuses, and organization timezone
    used by your Zoho People organization. The OAuth scopes must permit employee
-   profile updates, leave reads/creation, and attendance punches. Do not guess
-   leave-type mappings.
+   profile updates, leave reads/creation/cancellation, and attendance punches.
+   Cancellation specifically requires `ZOHOPEOPLE.leave.UPDATE`; if
+   `HR_AI_ZOHO_SCOPES` overrides the defaults, include that scope and sign in
+   again to grant it. Do not guess leave-type mappings.
    A leave rule with `entitlement_days: null` trusts Zoho's available balance
    as the request limit instead of applying a separate local entitlement cap.
 4. Start the server and open `http://localhost:8000`; employees sign in through
    their own Zoho Accounts. Attendance check-in/out requires browser location
    permission and explicit confirmation in the Attendance page or chat.
-   Conversational leave requests show chargeable dates and balance before
-   requiring confirmation. Do not paste credentials or employee data into chat.
+   Conversational leave requests accept multiple dates or a date range and show
+   chargeable dates and balance before requiring confirmation. Future leave
+   cancellations also require confirmation; if multiple requests match, select
+   one by its reference or date. Do not paste credentials or employee data into chat.
 
 The app keeps Zoho tokens and login sessions in process memory; users must sign
 in again after a restart. This is for local demos only, not public hosting.
-Profile updates, leave requests, and attendance punches require explicit
-confirmation before writes to Zoho. Attendance punches also require current
-browser location.
+Profile updates, leave submissions and cancellations, and attendance punches
+require explicit confirmation before writes to Zoho. Attendance punches also
+require current browser location.
 
 Never commit `.env` or paste credentials into chat. `.env.example` contains
 placeholders and safe local defaults; copy it to `.env` and keep real OAuth

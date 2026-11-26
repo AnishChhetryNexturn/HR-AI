@@ -8,6 +8,7 @@ from hr_ai.application.features.leave_request.tools import parse_leave_draft
 from hr_ai.application.graph.main_graph import build_main_graph
 from hr_ai.container import build_container
 from hr_ai.domain.entities.attendance import AttendanceLocation
+from hr_ai.domain.entities.leave import LeaveRequest
 from hr_ai.domain.entities.policy import PolicyChunk
 from hr_ai.infrastructure.llm.fake_llm import FakeLLM
 from hr_ai.settings import Settings
@@ -221,7 +222,8 @@ def test_welcome_lists_available_actions_without_script_placeholders() -> None:
     )
 
     assert result["intent"] == "welcome"
-    assert "prepare leave requests and submit them" in result["response"]
+    assert "request leave for one or more days" in result["response"]
+    assert "cancel eligible future requests" in result["response"]
     assert "check-in or check-out" in result["response"]
     assert "[Employee Name]" not in result["response"]
 
@@ -262,6 +264,28 @@ def test_chat_leave_parser_handles_abbreviated_month_ranges() -> None:
 
     assert draft.clarification is None
     assert [day.leave_date for day in draft.days] == [date(2026, 11, 26), date(2026, 11, 27)]
+
+    separate_dates = parse_leave_draft(
+        "Annual leave on 2026-12-14 and 2026-12-16",
+        container,
+    )
+    assert separate_dates.clarification is None
+    assert [day.leave_date for day in separate_dates.days] == [
+        date(2026, 12, 14),
+        date(2026, 12, 16),
+    ]
+
+    for message in (
+        "Annual leave Dec 14th-16th, 2026",
+        "Annual leave 14th to 16th December 2026",
+    ):
+        ordinal_range = parse_leave_draft(message, container)
+        assert ordinal_range.clarification is None
+        assert [day.leave_date for day in ordinal_range.days] == [
+            date(2026, 12, 14),
+            date(2026, 12, 15),
+            date(2026, 12, 16),
+        ]
 
 
 def test_chat_leave_request_accepts_ordinal_date_follow_up(monkeypatch) -> None:
@@ -320,6 +344,100 @@ def test_chat_leave_request_collects_details_and_requires_confirmation() -> None
     assert "submitted for approval" in completed["response"]
     assert len(container.leave_repo.get_requests("E1001")) == 2
     assert container.auditor.events[-1].action == "leave_request_submitted"
+
+
+def test_chat_leave_request_accepts_a_date_range_for_multiple_days(monkeypatch) -> None:
+    today = date(2026, 11, 26)
+    monkeypatch.setattr(
+        "hr_ai.application.features.leave_request.tools._organization_today",
+        lambda _services: today,
+    )
+    container = make_container()
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "multi-day-leave-request"}}
+
+    graph.invoke(
+        {"employee_id": "E1001", "message": "Apply for annual leave from 2026-12-14 to 2026-12-16"},
+        config,
+    )
+
+    snapshot = graph.get_state(config)
+    confirmation = snapshot.tasks[0].interrupts[0].value
+    assert confirmation["requested_days"] == 3
+    assert [day["leave_date"] for day in confirmation["days"]] == [
+        "2026-12-14",
+        "2026-12-15",
+        "2026-12-16",
+    ]
+    submitted = graph.invoke(
+        Command(resume={"approved": True, "expected_days": confirmation["days"]}),
+        config,
+    )
+    assert "3 day(s)" in submitted["response"]
+    assert container.leave_repo.get_requests("E1001")[-1].requested_days == 3
+
+
+def test_chat_leave_cancellation_requires_confirmation_and_updates_status(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "hr_ai.application.features.leave_request.tools._organization_today",
+        lambda _services: date(2026, 11, 26),
+    )
+    container = make_container()
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "cancel-leave-request"}}
+
+    graph.invoke({"employee_id": "E1001", "message": "Cancel my leave"}, config)
+    snapshot = graph.get_state(config)
+    confirmation = snapshot.tasks[0].interrupts[0].value
+    assert confirmation == {
+        "kind": "leave_cancel_confirmation",
+        "request_id": "mock-1",
+        "leave_type": "Earned Leave",
+        "start_date": "2026-12-10",
+        "end_date": "2026-12-11",
+        "requested_days": 2,
+        "status": "PENDING",
+    }
+    assert container.leave_repo.get_request("E1001", "mock-1").status == "PENDING"
+
+    completed = graph.invoke(Command(resume={"approved": True}), config)
+
+    assert "was cancelled" in completed["response"]
+    assert container.leave_repo.get_request("E1001", "mock-1").status == "CANCELLED"
+    assert container.auditor.events[-1].action == "leave_request_cancelled"
+
+
+def test_chat_leave_cancellation_selects_by_reference_when_requests_are_ambiguous(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "hr_ai.application.features.leave_request.tools._organization_today",
+        lambda _services: date(2026, 11, 26),
+    )
+    container = make_container()
+    container.leave_repo.create_request(
+        LeaveRequest(
+            employee_id="E1001",
+            leave_type="annual",
+            start_date=date(2026, 12, 21),
+            end_date=date(2026, 12, 21),
+            requested_days=1,
+        )
+    )
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "select-leave-to-cancel"}}
+
+    first = graph.invoke(
+        {"employee_id": "E1001", "message": "Cancel my leave"},
+        config,
+    )
+    assert "Reference mock-1" in first["response"]
+    assert "Reference mock-2" in first["response"]
+    assert graph.get_state(config).values["pending_action"] == "leave_cancel"
+
+    graph.invoke({"message": "mock-2"}, config)
+    confirmation = graph.get_state(config).tasks[0].interrupts[0].value
+    assert confirmation["request_id"] == "mock-2"
 
 
 def test_chat_attendance_punches_require_confirmation_and_location() -> None:

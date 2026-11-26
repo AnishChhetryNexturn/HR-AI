@@ -42,6 +42,8 @@ intents:
       - apply for leave
       - request annual leave for these dates
       - I want to take a half day off
+      - cancel a future leave request
+      - withdraw my leave request
     direct_examples:
       - apply for leave
       - apply my leave
@@ -51,6 +53,12 @@ intents:
       - request leave
       - book leave
       - submit my leave
+      - cancel my leave
+      - cancel my leaves
+      - cancel leave
+      - cancel leave request
+      - withdraw my leave
+      - withdraw leave request
   attendance_action:
     examples:
       - check me in

@@ -90,6 +90,18 @@ class ZohoPeopleClient:
             allow_non_object_success=True,
         )
 
+    def patch(
+        self,
+        employee_id: str,
+        path: str,
+        data: dict[str, str] | None = None,
+    ) -> dict[str, object]:
+        """Update a resource as the authenticated employee."""
+        result = self._request("PATCH", employee_id, path, data=data)
+        if result is None:
+            raise RuntimeError("Zoho People API returned an invalid response")
+        return result
+
     def _request(
         self,
         method: str,

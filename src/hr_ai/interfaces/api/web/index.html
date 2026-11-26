@@ -644,6 +644,9 @@
           message.textContent = `Submit ${interrupt.leave_type} for ${interrupt.requested_days} day(s)?\nAvailable: ${interrupt.available_days} day(s)\n${selectedDays}`;
           approvalText = "Submit leave request";
           resumePayload.expected_days = interrupt.days || [];
+        } else if (interrupt.kind === "leave_cancel_confirmation") {
+          message.textContent = `Cancel ${interrupt.leave_type} for ${interrupt.start_date} to ${interrupt.end_date} (${interrupt.requested_days} day(s))?\nReference: ${interrupt.request_id}\nCurrent status: ${interrupt.status || "unknown"}`;
+          approvalText = "Cancel leave request";
         } else if (interrupt.kind === "attendance_confirmation") {
           const action = interrupt.punch_type === "check_in" ? "check in" : "check out";
           message.textContent = `Confirm ${action}? Your browser will request your current location and send it with the attendance punch.`;
@@ -657,7 +660,7 @@
         approve.addEventListener("click", () => resumeChat(resumePayload, box, interrupt));
         const decline = document.createElement("button");
         decline.className = "action-button secondary";
-        decline.textContent = "Cancel";
+        decline.textContent = interrupt.kind === "leave_cancel_confirmation" ? "Keep leave" : "Cancel";
         decline.addEventListener("click", () => resumeChat({ approved: false }, box, interrupt));
         box.append(message, approve, decline);
         log.append(box);
@@ -687,7 +690,9 @@
           confirmationBox.remove();
           appendMessage("assistant", result.response || (payload.approved ? "Update confirmed." : "Update cancelled."));
           showNotice(payload.approved ? "Confirmed action completed." : "No changes made.");
-          if (interrupt.kind === "leave_request_confirmation" || interrupt.kind === "attendance_confirmation") {
+          if (interrupt.kind === "leave_request_confirmation"
+            || interrupt.kind === "leave_cancel_confirmation"
+            || interrupt.kind === "attendance_confirmation") {
             await refreshHrData();
           } else {
             await refreshProfile();
@@ -696,6 +701,7 @@
           if (resumeRequested) {
             confirmationBox.remove();
             const actionConfirmation = interrupt.kind === "leave_request_confirmation"
+              || interrupt.kind === "leave_cancel_confirmation"
               || interrupt.kind === "attendance_confirmation";
             const hasActionableStatus = [400, 401, 403, 409, 422].includes(error.status);
             const detail = actionConfirmation && !hasActionableStatus

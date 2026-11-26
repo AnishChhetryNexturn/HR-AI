@@ -45,9 +45,12 @@ def format_leave_data(
         lines.extend(["", "Leave requests on record:"])
         for request in requests:
             leave_name = request.leave_type.replace("_", " ").title()
+            status = f" ({request.status})" if request.status else ""
+            reference = f" · Reference: {request.request_id}" if request.request_id else ""
             lines.append(
                 f"- {leave_name}: {_format_days(request.requested_days)} requested, "
                 f"{_format_date(request.start_date)} to {_format_date(request.end_date)}"
+                f"{status}{reference}"
             )
     else:
         lines.extend(["", "No leave requests on record for this year."])

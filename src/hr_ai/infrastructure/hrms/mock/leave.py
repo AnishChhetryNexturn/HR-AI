@@ -3,7 +3,7 @@ from datetime import date
 from pathlib import Path
 
 from hr_ai.domain.entities.leave import LeaveBalance, LeaveRequest
-from hr_ai.domain.errors import NotFoundError
+from hr_ai.domain.errors import ConflictError, NotFoundError
 
 _DATA = Path(__file__).parent / "data" / "leave.json"
 
@@ -49,3 +49,21 @@ class MockLeaveRepository:
         )
         self._requests.append(created)
         return created
+
+    def cancel_request(self, employee_id: str, request_id: str) -> LeaveRequest:
+        request = self.get_request(employee_id, request_id)
+        if _normalized_status(request.status) not in {
+            "pending",
+            "approved",
+            "submitted",
+            "pending_approval",
+            "awaiting_approval",
+        }:
+            raise ConflictError("This leave request is not in a cancellable status.")
+        cancelled = request.model_copy(update={"status": "CANCELLED"})
+        self._requests[self._requests.index(request)] = cancelled
+        return cancelled
+
+
+def _normalized_status(status: str | None) -> str:
+    return "_".join(status.casefold().replace("-", " ").split()) if status else ""

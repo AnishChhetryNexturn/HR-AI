@@ -12,7 +12,9 @@
       "leave_type": "annual",
       "start_date": "2026-12-10",
       "end_date": "2026-12-11",
-      "requested_days": 2
+      "requested_days": 2,
+      "request_id": "mock-1",
+      "status": "PENDING"
     }
   ]
 }
