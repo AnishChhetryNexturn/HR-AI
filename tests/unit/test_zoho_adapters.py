@@ -1,5 +1,5 @@
 import json
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from urllib.parse import parse_qs
 
 import httpx
@@ -10,6 +10,11 @@ from hr_ai.domain.entities.leave import (
     LeaveDay,
     LeaveDuration,
     LeaveRequest,
+)
+from hr_ai.domain.entities.regularization import (
+    AttendanceCorrection,
+    RegularizationRange,
+    RegularizationReason,
 )
 from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError
 from hr_ai.infrastructure.hrms.zoho_people.attendance import ZohoAttendanceRepository
@@ -384,3 +389,126 @@ def test_zoho_leave_requests_preserve_unmodeled_durations() -> None:
     assert requests[0].requested_days == 1.25
     assert requests[0].days == []
     http_client.close()
+
+
+def test_regularization_submits_self_service_payload_and_verifies_request() -> None:
+    correction = AttendanceCorrection(
+        worked_date=date(2025, 1, 2),
+        check_in=time(9),
+        check_out=time(17),
+        reason=RegularizationReason.FORGOT_CHECK_OUT,
+    )
+    calls = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Zoho-oauthtoken access-token"
+        if request.method == "GET":
+            calls.append("records")
+            rows = []
+            if "addData" in calls:
+                rows = [
+                    {
+                        "recordId": "123",
+                        "employeeErecno": "zoho-record-1",
+                        "approvalStatus": "Waiting for approval",
+                        "regDetails": [
+                            {
+                                "date": "02-Jan-2025",
+                                "newCheckInTime": "09:00 AM",
+                                "newCheckOutTime": "05:00 PM",
+                            }
+                        ],
+                    }
+                ]
+            return httpx.Response(200, json={"status": 0, "result": rows})
+        form = parse_qs(request.content.decode())
+        assert "erecno" not in form
+        action = form["type"][0]
+        calls.append(action)
+        assert form["startDate"] == form["endDate"] == ["02-Jan-2025"]
+        if action == "getExistingRecords":
+            assert form["period"] == ["Day"]
+            return httpx.Response(200, json={"status": 0, "result": {"dayList": ["02-Jan-2025"]}})
+        assert json.loads(form["data"][0]) == {
+            "02-Jan-2025": {
+                "ftime": 540,
+                "ttime": 1020,
+                "reasonanddesc": {"reason": "Forgot to check-out"},
+            },
+        }
+        return httpx.Response(200, json={"status": 0})
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    with http_client:
+        repository = ZohoAttendanceRepository(client, set(), set(), set())
+        result = repository.submit_regularization("E1001", [correction])
+        assert result.request_id == "123"
+        with pytest.raises(ConflictError, match="already needs review"):
+            repository.submit_regularization("E1001", [correction])
+    assert calls == ["records", "getExistingRecords", "addData", "records", "records"]
+
+
+def test_week_regularization_uses_full_window_and_only_selected_dates() -> None:
+    window = RegularizationRange(
+        period="Week", start_date=date(2025, 1, 5), end_date=date(2025, 1, 11)
+    )
+    dates = (date(2025, 1, 6), date(2025, 1, 8))
+    corrections = [
+        AttendanceCorrection(
+            worked_date=day,
+            check_in=time(9),
+            check_out=time(17),
+            reason=RegularizationReason.FORGOT_CHECK_OUT,
+        )
+        for day in dates
+    ]
+    submitted = False
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal submitted
+        if request.method == "GET":
+            assert request.url.params["fromdate"] == "2025-01-05"
+            assert request.url.params["todate"] == "2025-01-11"
+            rows = (
+                [
+                    {
+                        "recordId": "123",
+                        "employeeErecno": "zoho-record-1",
+                        "approvalStatus": "Waiting for approval",
+                        "regDetails": [
+                            {
+                                "date": day.strftime("%d-%b-%Y"),
+                                "newCheckInTime": "09:00 AM",
+                                "newCheckOutTime": "05:00 PM",
+                            }
+                            for day in dates
+                        ],
+                    }
+                ]
+                if submitted
+                else []
+            )
+            return httpx.Response(200, json={"status": 0, "result": rows})
+        form = parse_qs(request.content.decode())
+        assert form["startDate"] == ["05-Jan-2025"] and form["endDate"] == ["11-Jan-2025"]
+        if form["type"] == ["getExistingRecords"]:
+            assert form["period"] == ["Week"]
+            return httpx.Response(
+                200,
+                json={
+                    "status": 0,
+                    "result": {"dayList": ["06-Jan-2025", "08-Jan-2025", "09-Jan-2025"]},
+                },
+            )
+        assert form["type"] == ["addData"]
+        assert set(json.loads(form["data"][0])) == {"06-Jan-2025", "08-Jan-2025"}
+        assert not submitted
+        submitted = True
+        return httpx.Response(200, json={"status": 0})
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    with http_client:
+        repository = ZohoAttendanceRepository(client, set(), set(), set())
+        result = repository.submit_regularization("E1001", corrections, window=window)
+        assert result.request_id == "123"
+        assert set(result.corrections) == set(dates)

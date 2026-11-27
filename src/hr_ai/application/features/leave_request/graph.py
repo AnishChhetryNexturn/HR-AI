@@ -36,9 +36,15 @@ def build_graph(services: RuntimeServices) -> Any:
 
         draft = parse_leave_draft(combined_message, services)
         if draft.clarification:
+            intro = (
+                "Yes, I can help you apply for leave. I'll ask you to confirm before submitting. "
+                if not prior_message
+                and state["message"].lower().startswith(("can you ", "could you "))
+                else ""
+            )
             invalid_date = draft.clarification.startswith("I couldn't read")
             return {
-                "response": draft.clarification,
+                "response": intro + draft.clarification,
                 "pending_action": "" if invalid_date else "leave_request",
                 "pending_leave_message": "" if invalid_date else combined_message,
             }
@@ -79,6 +85,12 @@ def build_graph(services: RuntimeServices) -> Any:
         confirmation = interrupt(
             {
                 "kind": "leave_request_confirmation",
+                **(
+                    {"intro": "Yes, I can help you apply for leave. Review the details below."}
+                    if not prior_message
+                    and state["message"].lower().startswith(("can you ", "could you "))
+                    else {}
+                ),
                 "leave_type": leave_name,
                 "start_date": prepared.start_date.isoformat(),
                 "end_date": prepared.end_date.isoformat(),
@@ -368,10 +380,10 @@ def _submission_message(request: LeaveRequest, leave_name: str) -> str:
         if request.start_date == request.end_date
         else f"{_format_date(request.start_date)} to {_format_date(request.end_date)}"
     )
-    reference = f" Reference: {request.request_id}." if request.request_id else ""
+    reference = f" Reference: **{request.request_id}**." if request.request_id else ""
     return (
-        f"Your {leave_name} request for {amount} day(s) ({dates}) was submitted for approval."
-        f"{reference}"
+        f"Your **{leave_name}** request for **{amount} day(s)** ({dates}) "
+        f"was submitted for approval.{reference}"
     )
 
 

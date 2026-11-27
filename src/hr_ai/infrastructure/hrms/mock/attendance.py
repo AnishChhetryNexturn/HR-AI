@@ -1,11 +1,13 @@
 import json
-from datetime import date, datetime
-from pathlib import Path
-from typing import Literal
+from datetime import date
 
+# from datetime import datetime
+from pathlib import Path
+
+# from typing import Literal
 from hr_ai.domain.entities.attendance import (
     AttendanceEntry,
-    AttendanceLocation,
+    # AttendanceLocation,
     AttendanceRecord,
 )
 from hr_ai.domain.errors import NotFoundError
@@ -33,29 +35,29 @@ class MockAttendanceRepository:
             raise NotFoundError(f"Attendance for {employee_id!r} was not found")
         return [entry for entry in self._entries if start_date <= entry.attendance_date <= end_date]
 
-    def record_punch(
-        self,
-        employee_id: str,
-        punch_type: Literal["check_in", "check_out"],
-        punch_time: datetime,
-        location: AttendanceLocation,
-    ) -> AttendanceEntry:
-        del location
-        day = punch_time.date()
-        entries = self.get_entries(employee_id, day, day)
-        open_entries = [entry for entry in entries if entry.check_in and entry.check_out is None]
-        if punch_type == "check_in":
-            if open_entries:
-                raise ValueError("An open check-in already exists.")
-            entry = AttendanceEntry(
-                employee_id=employee_id,
-                attendance_date=day,
-                check_in=punch_time,
-            )
-            self._entries.append(entry)
-            return entry
-        if len(open_entries) != 1:
-            raise ValueError("Exactly one open check-in is required before checking out.")
-        entry = open_entries[0].model_copy(update={"check_out": punch_time})
-        self._entries[self._entries.index(open_entries[0])] = entry
-        return entry
+    # def record_punch(
+    #     self,
+    #     employee_id: str,
+    #     punch_type: Literal["check_in", "check_out"],
+    #     punch_time: datetime,
+    #     location: AttendanceLocation,
+    # ) -> AttendanceEntry:
+    #     del location
+    #     day = punch_time.date()
+    #     entries = self.get_entries(employee_id, day, day)
+    #     open_entries = [entry for entry in entries if entry.check_in and entry.check_out is None]
+    #     if punch_type == "check_in":
+    #         if open_entries:
+    #             raise ValueError("An open check-in already exists.")
+    #         entry = AttendanceEntry(
+    #             employee_id=employee_id,
+    #             attendance_date=day,
+    #             check_in=punch_time,
+    #         )
+    #         self._entries.append(entry)
+    #         return entry
+    #     if len(open_entries) != 1:
+    #         raise ValueError("Exactly one open check-in is required before checking out.")
+    #     entry = open_entries[0].model_copy(update={"check_out": punch_time})
+    #     self._entries[self._entries.index(open_entries[0])] = entry
+    #     return entry

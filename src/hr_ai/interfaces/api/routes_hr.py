@@ -1,13 +1,20 @@
 from calendar import monthrange
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
+# from typing import Literal
+# from hr_ai.application.features.attendance_action.tools import record_attendance_punch
+# from hr_ai.interfaces.api.schemas import AttendancePunchRequest
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from hr_ai.application.features.attendance_action.tools import (
-    current_attendance_time,
-    record_attendance_punch,
+from hr_ai.application.attendance import current_attendance_time
+from hr_ai.application.attendance_regularization import (
+    RegularizationConfirmation,
+    RegularizationRangeConfirmation,
+    RegularizationRangeDraft,
+    prepare_correction,
+    prepare_range,
 )
 from hr_ai.application.features.leave_request.tools import (
     prepare_leave_request,
@@ -19,10 +26,15 @@ from hr_ai.container import RuntimeContainer
 from hr_ai.domain.entities.attendance import AttendanceEntry, AttendanceRecord
 from hr_ai.domain.entities.employee import Employee
 from hr_ai.domain.entities.leave import LeaveBalance, LeaveDay, LeaveDuration, LeaveRequest
+from hr_ai.domain.entities.regularization import (
+    AttendanceCorrection,
+    MissingPunch,
+    RegularizationRequest,
+)
 from hr_ai.domain.errors import ConflictError, NotFoundError
+from hr_ai.domain.ports.attendance_repo import RegularizationRepository
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import (
-    AttendancePunchRequest,
     LeaveBalanceResponse,
     LeavePreviewResponse,
     LeaveSubmissionRequest,
@@ -279,49 +291,135 @@ def get_today_attendance(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-def _submit_attendance_punch(
-    punch_type: Literal["check_in", "check_out"],
-    body: AttendancePunchRequest,
+@router.post("/attendance/regularization/preview")
+def preview_regularization(
+    body: MissingPunch,
     request: Request,
-    credentials: HTTPAuthorizationCredentials | None,
-) -> AttendanceEntry:
-    if body.confirmed is not True:
-        raise HTTPException(status_code=400, detail="Explicit confirmation is required")
-    container = get_container(request)
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> AttendanceCorrection:
     employee_id = _employee_id(request, credentials)
-    punch_time = _attendance_now(request)
+    repository = get_container(request).attendance_repo
+    if not isinstance(repository, RegularizationRepository):
+        raise HTTPException(status_code=501, detail="Regularization requires Zoho attendance.")
     try:
-        entry = record_attendance_punch(
-            container,
-            employee_id,
-            punch_type,
-            body.location,
-            punch_time,
-        )
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return prepare_correction(repository, employee_id, body, _attendance_now(request))
     except ConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/attendance/regularization", status_code=201)
+def submit_regularization(
+    body: RegularizationConfirmation,
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> RegularizationRequest:
+    if not body.confirmed:
+        raise HTTPException(status_code=400, detail="Explicit confirmation is required")
+    employee_id = _employee_id(request, credentials)
+    repository = get_container(request).attendance_repo
+    if not isinstance(repository, RegularizationRepository):
+        raise HTTPException(status_code=501, detail="Regularization requires Zoho attendance.")
+    try:
+        current = prepare_correction(repository, employee_id, body.punch, _attendance_now(request))
+        if current != body.expected:
+            raise ConflictError("Attendance changed. Review and confirm a fresh preview.")
+        return repository.submit_regularization(employee_id, [current])
+    except ConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return entry
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.post("/attendance/check-in", response_model=AttendanceEntry)
-def check_in(
-    body: AttendancePunchRequest,
+@router.post("/attendance/regularization/range/preview")
+def preview_regularization_range(
+    body: RegularizationRangeDraft,
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> AttendanceEntry:
-    """Submit and verify a confirmed Zoho People check-in."""
-    return _submit_attendance_punch("check_in", body, request, credentials)
+) -> list[AttendanceCorrection]:
+    employee_id = _employee_id(request, credentials)
+    repository = get_container(request).attendance_repo
+    if not isinstance(repository, RegularizationRepository):
+        raise HTTPException(status_code=501, detail="Regularization requires Zoho attendance.")
+    try:
+        return prepare_range(
+            repository, employee_id, body.window, body.punches, _attendance_now(request)
+        )
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@router.post("/attendance/check-out", response_model=AttendanceEntry)
-def check_out(
-    body: AttendancePunchRequest,
+@router.post("/attendance/regularization/range", status_code=201)
+def submit_regularization_range(
+    body: RegularizationRangeConfirmation,
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> AttendanceEntry:
-    """Submit and verify a confirmed Zoho People check-out."""
-    return _submit_attendance_punch("check_out", body, request, credentials)
+) -> RegularizationRequest:
+    if not body.confirmed:
+        raise HTTPException(status_code=400, detail="Explicit confirmation is required")
+    employee_id = _employee_id(request, credentials)
+    repository = get_container(request).attendance_repo
+    if not isinstance(repository, RegularizationRepository):
+        raise HTTPException(status_code=501, detail="Regularization requires Zoho attendance.")
+    try:
+        current = prepare_range(
+            repository, employee_id, body.window, body.punches, _attendance_now(request)
+        )
+        if current != body.expected:
+            raise ConflictError("Attendance changed. Review and confirm a fresh preview.")
+        return repository.submit_regularization(employee_id, current, window=body.window)
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+# def _submit_attendance_punch(
+#     punch_type: Literal["check_in", "check_out"],
+#     body: AttendancePunchRequest,
+#     request: Request,
+#     credentials: HTTPAuthorizationCredentials | None,
+# ) -> AttendanceEntry:
+#     if body.confirmed is not True:
+#         raise HTTPException(status_code=400, detail="Explicit confirmation is required")
+#     container = get_container(request)
+#     employee_id = _employee_id(request, credentials)
+#     punch_time = _attendance_now(request)
+#     try:
+#         entry = record_attendance_punch(
+#             container,
+#             employee_id,
+#             punch_type,
+#             body.location,
+#             punch_time,
+#         )
+#     except NotFoundError as exc:
+#         raise HTTPException(status_code=404, detail=str(exc)) from exc
+#     except ConflictError as exc:
+#         raise HTTPException(status_code=409, detail=str(exc)) from exc
+#     except ValueError as exc:
+#         raise HTTPException(status_code=409, detail=str(exc)) from exc
+#     return entry
+
+
+# @router.post("/attendance/check-in", response_model=AttendanceEntry)
+# def check_in(
+#     body: AttendancePunchRequest,
+#     request: Request,
+#     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+# ) -> AttendanceEntry:
+#     """Submit and verify a confirmed Zoho People check-in."""
+#     return _submit_attendance_punch("check_in", body, request, credentials)
+
+
+# @router.post("/attendance/check-out", response_model=AttendanceEntry)
+# def check_out(
+#     body: AttendancePunchRequest,
+#     request: Request,
+#     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+# ) -> AttendanceEntry:
+#     """Submit and verify a confirmed Zoho People check-out."""
+#     return _submit_attendance_punch("check_out", body, request, credentials)

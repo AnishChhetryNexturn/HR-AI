@@ -1,7 +1,17 @@
-from datetime import date, datetime
-from typing import Literal, Protocol
+from datetime import date
 
-from hr_ai.domain.entities.attendance import AttendanceEntry, AttendanceLocation, AttendanceRecord
+# from datetime import datetime
+from typing import Protocol, runtime_checkable
+
+# from typing import Literal
+from hr_ai.domain.entities.attendance import AttendanceEntry, AttendanceRecord
+
+# from hr_ai.domain.entities.attendance import AttendanceLocation
+from hr_ai.domain.entities.regularization import (
+    AttendanceCorrection,
+    RegularizationRange,
+    RegularizationRequest,
+)
 
 
 class AttendanceRepository(Protocol):
@@ -15,10 +25,32 @@ class AttendanceRepository(Protocol):
         self, employee_id: str, start_date: date, end_date: date
     ) -> list[AttendanceEntry]: ...
 
-    def record_punch(
+    # def record_punch(
+    #     self,
+    #     employee_id: str,
+    #     punch_type: Literal["check_in", "check_out"],
+    #     punch_time: datetime,
+    #     location: AttendanceLocation,
+    # ) -> AttendanceEntry: ...
+
+
+@runtime_checkable
+class RegularizationRepository(Protocol):
+    """Submit attendance corrections through a provider's approval workflow."""
+
+    def submit_regularization(
         self,
         employee_id: str,
-        punch_type: Literal["check_in", "check_out"],
-        punch_time: datetime,
-        location: AttendanceLocation,
-    ) -> AttendanceEntry: ...
+        corrections: list[AttendanceCorrection],
+        *,
+        window: RegularizationRange | None = None,
+    ) -> RegularizationRequest: ...
+
+
+@runtime_checkable
+class RegularizationHistoryRepository(Protocol):
+    """Read an employee's submitted regularization requests."""
+
+    def get_regularization_requests(
+        self, employee_id: str, start: date, end: date
+    ) -> list[RegularizationRequest]: ...

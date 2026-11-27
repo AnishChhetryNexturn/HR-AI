@@ -3,7 +3,9 @@ import re
 from collections.abc import Collection
 from typing import Any
 
+from hr_ai.application.features.attendance_regularization.details import is_follow_up
 from hr_ai.application.graph.state import GraphState
+from hr_ai.application.request_history import is_status_follow_up, requested_statuses
 from hr_ai.application.runtime import RuntimeServices
 
 
@@ -11,7 +13,7 @@ def route_intent(
     state: GraphState,
     services: RuntimeServices,
     allowed_intents: Collection[str],
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Route the current message using configured examples and a selected LLM role."""
     examples_path = services.config_dir / "intents.yaml"
     import yaml
@@ -21,7 +23,52 @@ def route_intent(
     if not isinstance(intent_config, dict) or not isinstance(intent_config.get("intents"), dict):
         raise ValueError(f"Intent configuration {examples_path} must define an intents mapping")
     all_intents: dict[str, Any] = intent_config["intents"]
-    direct_match = _match_direct_example(state["message"], all_intents)
+    message = state["message"]
+    pending = state.get("pending_action", "")
+    cleared_draft: dict[str, Any] = {
+        "pending_action": "",
+        "pending_leave_message": "",
+        "pending_regularization": {},
+    }
+    if is_status_follow_up(message):
+        history = state.get("previous_request_history", "")
+        if history in {"leave_data", "attendance_regularization"} and history in allowed_intents:
+            return {"intent": history, **cleared_draft}
+        return {
+            "intent": "out_of_scope",
+            "response": "Do you mean leave requests or attendance regularization requests?",
+            "pending_action": "",
+            "pending_leave_message": "",
+            "pending_regularization": {},
+        }
+    if requested_statuses(message):
+        normalized = _normalize(message)
+        if re.search(
+            r"\b(?:show|list|view|check|see|find|requests?)\b", normalized
+        ) and not re.search(r"\b(?:apply|submit|create|file|cancel)\b", normalized):
+            if (
+                re.search(r"\bregulari[sz]ation\b", normalized)
+                and "attendance_regularization" in allowed_intents
+            ):
+                return {"intent": "attendance_regularization", **cleared_draft}
+            if re.search(r"\bleave\b", normalized) and "leave_data" in allowed_intents:
+                return {"intent": "leave_data", **cleared_draft}
+
+    if (
+        pending == "attendance_regularization"
+        and pending in allowed_intents
+        and is_follow_up(message)
+    ):
+        return {"intent": pending}
+    if pending == "leave_request" and _normalize(message) in {"cancel", "never mind"}:
+        return {
+            "intent": "out_of_scope",
+            "response": "I cleared your leave draft.",
+            "pending_action": "",
+            "pending_leave_message": "",
+            "pending_regularization": {},
+        }
+    direct_match = _match_direct_example(message, all_intents)
     if direct_match is not None:
         intent, config = direct_match
         if intent in allowed_intents:
@@ -35,9 +82,12 @@ def route_intent(
             )
             return {
                 "intent": intent,
-                "pending_action": (pending_action if is_pending_follow_up else ""),
+                "pending_action": (pending if intent == pending else ""),
                 "pending_leave_message": (
                     state.get("pending_leave_message", "") if is_pending_follow_up else ""
+                ),
+                "pending_regularization": (
+                    state.get("pending_regularization", {}) if intent == pending else {}
                 ),
             }
         unavailable_response = config.get("unavailable_response")
@@ -52,6 +102,7 @@ def route_intent(
             "intent": "out_of_scope",
             "pending_action": "",
             "pending_leave_message": "",
+            "pending_regularization": {},
         }
     if "leave_request" in allowed_intents:
         if state.get("pending_action") == "leave_cancel":
@@ -70,6 +121,7 @@ def route_intent(
     recent_history = history[-history_limit:] if history_limit else []
     prompt = (
         f"{template}\nINTENT_EXAMPLES: {json.dumps(intent_config, ensure_ascii=True)}"
+        f"\nPENDING_WORKFLOW: {pending}"
         f"\nCONVERSATION_HISTORY: {json.dumps(recent_history, ensure_ascii=False)}"
         f"\nCURRENT_USER_MESSAGE_JSON: {json.dumps({'message': state['message']})}"
     )
@@ -77,11 +129,12 @@ def route_intent(
     resolved_intent = intent if intent in allowed_intents else "out_of_scope"
     return {
         "intent": resolved_intent,
-        "pending_action": (
-            state.get("pending_action", "") if resolved_intent == "leave_request" else ""
-        ),
+        "pending_action": (pending if resolved_intent == pending else ""),
         "pending_leave_message": (
             state.get("pending_leave_message", "") if resolved_intent == "leave_request" else ""
+        ),
+        "pending_regularization": (
+            state.get("pending_regularization", {}) if resolved_intent == pending else {}
         ),
     }
 
@@ -125,6 +178,12 @@ def _match_direct_example(
     for intent, config in intents.items():
         if not isinstance(config, dict):
             continue
+        exact_examples = config.get("exact_examples", [])
+        if isinstance(exact_examples, list) and any(
+            isinstance(example, str) and _normalize(example) == normalized_message
+            for example in exact_examples
+        ):
+            return intent, config
         direct_examples = config.get("direct_examples", [])
         if not isinstance(direct_examples, list):
             continue

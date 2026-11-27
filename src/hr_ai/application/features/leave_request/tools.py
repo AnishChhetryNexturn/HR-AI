@@ -38,15 +38,7 @@ _DATE_PATTERN = re.compile(
 _MONTH_RANGE_PATTERN = re.compile(
     r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
     r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-    r"\s+(\d{1,2})(?:st|nd|rd|th)?\s*(?:to|through|till|[-–—])\s*"
-    r"(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b",
-    re.IGNORECASE,
-)
-_DAY_MONTH_RANGE_PATTERN = re.compile(
-    r"\b(\d{1,2})(?:st|nd|rd|th)?\s*(?:to|through|till|[-–—])\s*"
-    r"(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|"
-    r"may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|"
-    r"dec(?:ember)?)(?:,?\s+(\d{4}))?\b",
+    r"\s+(\d{1,2})\s*(?:to|through|till|[-â€“â€”])\s*(\d{1,2})(?:,?\s+(\d{4}))?\b",
     re.IGNORECASE,
 )
 
@@ -76,7 +68,7 @@ def parse_leave_draft(message: str, services: RuntimeServices) -> LeaveDraft:
                 None,
                 [],
                 f"Which leave type and date(s) would you like? Choose from "
-                f"{_leave_type_options(services)}. Example: annual leave on 2026-12-01.",
+                f"{_leave_type_options(services)}.",
             )
         return LeaveDraft(
             None,
@@ -174,6 +166,8 @@ def _parse_dates(message: str, services: RuntimeServices) -> tuple[list[date], b
     matches = list(_DATE_PATTERN.finditer(message))
     if not matches:
         lowered = message.casefold()
+        if re.search(r"\bday after tomorrow\b", lowered):
+            return [today + timedelta(days=2)], False
         if re.search(r"\btomorrow\b", lowered):
             return [today + timedelta(days=1)], False
         if re.search(r"\btoday\b", lowered):
@@ -187,7 +181,10 @@ def _parse_dates(message: str, services: RuntimeServices) -> tuple[list[date], b
         values.append(parsed)
     if len(values) == 2:
         between = message[matches[0].end() : matches[1].start()].casefold()
-        if re.search(r"\b(to|through|until|till)\b|–|—", between) or between.strip() in {"-", "to"}:
+        if re.search(r"\b(to|through|until|till)\b|â€“|â€”", between) or between.strip() in {
+            "-",
+            "to",
+        }:
             step = 1 if values[1] >= values[0] else -1
             return [
                 date.fromordinal(day)
