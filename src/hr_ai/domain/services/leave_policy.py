@@ -71,10 +71,7 @@ def _validate_request_dates(
     for day in requested_days:
         days_until_leave = (day.leave_date - today).days
         if days_until_leave > 0:
-            if (
-                rule.minimum_notice_days is not None
-                and days_until_leave < rule.minimum_notice_days
-            ):
+            if rule.minimum_notice_days is not None and days_until_leave < rule.minimum_notice_days:
                 raise ValueError(
                     f"{display_name} must be requested at least "
                     f"{rule.minimum_notice_days} day(s) in advance."
