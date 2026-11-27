@@ -5,7 +5,7 @@ from hr_ai.domain.entities.leave import LeaveBalance, LeaveRequest
 
 
 class LeaveRepository(Protocol):
-    """Read and submit leave requests."""
+    """Read, submit, and cancel leave requests."""
 
     def get_balance(self, employee_id: str, leave_type: str) -> LeaveBalance: ...
 
@@ -16,3 +16,5 @@ class LeaveRepository(Protocol):
     def get_holidays(self, employee_id: str, start_date: date, end_date: date) -> set[date]: ...
 
     def create_request(self, request: LeaveRequest) -> LeaveRequest: ...
+
+    def cancel_request(self, employee_id: str, request_id: str) -> LeaveRequest: ...

@@ -962,7 +962,7 @@
         approve.addEventListener("click", () => resumeChat(resumePayload, box, interrupt));
         const decline = document.createElement("button");
         decline.className = "action-button secondary";
-        decline.textContent = "Cancel";
+        decline.textContent = interrupt.kind === "leave_cancel_confirmation" ? "Keep leave" : "Cancel";
         decline.addEventListener("click", () => resumeChat({ approved: false }, box, interrupt));
         box.append(message, approve, decline);
         log.append(box);

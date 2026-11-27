@@ -72,11 +72,19 @@ def route_intent(
     if direct_match is not None:
         intent, config = direct_match
         if intent in allowed_intents:
+            pending_action = state.get("pending_action", "")
+            is_pending_follow_up = (
+                pending_action == "leave_request"
+                and intent == "leave_request"
+                or pending_action == "leave_cancel"
+                and intent == "leave_request"
+                and _looks_like_leave_cancel_follow_up(state["message"])
+            )
             return {
                 "intent": intent,
                 "pending_action": (pending if intent == pending else ""),
                 "pending_leave_message": (
-                    state.get("pending_leave_message", "") if intent == "leave_request" else ""
+                    state.get("pending_leave_message", "") if is_pending_follow_up else ""
                 ),
                 "pending_regularization": (
                     state.get("pending_regularization", {}) if intent == pending else {}
@@ -96,12 +104,13 @@ def route_intent(
             "pending_leave_message": "",
             "pending_regularization": {},
         }
-    if (
-        state.get("pending_action") == "leave_request"
-        and "leave_request" in allowed_intents
-        and _looks_like_leave_follow_up(state["message"], services)
-    ):
-        return {"intent": "leave_request"}
+    if "leave_request" in allowed_intents:
+        if state.get("pending_action") == "leave_cancel":
+            return {"intent": "leave_request"}
+        if state.get("pending_action") == "leave_request" and _looks_like_leave_follow_up(
+            state["message"], services
+        ):
+            return {"intent": "leave_request"}
     intent_config["intents"] = {
         intent: config for intent, config in all_intents.items() if intent in allowed_intents
     }
@@ -151,6 +160,14 @@ def _looks_like_leave_follow_up(message: str, services: RuntimeServices) -> bool
     normalized_message = _normalize(message)
     has_type = any(term and _normalize(term) in normalized_message for term in terms)
     return has_type and len(message.split()) <= 5
+
+
+def _looks_like_leave_cancel_follow_up(message: str) -> bool:
+    return bool(
+        re.search(r"\b(?:cancel|withdraw|revoke)\b", message, re.IGNORECASE)
+        or re.search(r"\b(?:reference|request\s+id|id)\s*[:#]?\s*[\w-]+\b", message, re.I)
+        or re.search(r"\bmock-\d+\b", message, re.IGNORECASE)
+    )
 
 
 def _match_direct_example(

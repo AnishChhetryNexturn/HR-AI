@@ -35,7 +35,7 @@ zoho:
   client_secret: ${HR_AI_ZOHO_CLIENT_SECRET:-}
   oauth_state_ttl_seconds: 300
   session_ttl_seconds: 28800
-  scopes: ${HR_AI_ZOHO_SCOPES:-AaaServer.profile.READ,ZOHOPEOPLE.forms.READ,ZOHOPEOPLE.forms.UPDATE,ZOHOPEOPLE.leave.READ,ZOHOPEOPLE.leave.CREATE,ZOHOPEOPLE.attendance.ALL}
+  scopes: ${HR_AI_ZOHO_SCOPES:-AaaServer.profile.READ,ZOHOPEOPLE.forms.READ,ZOHOPEOPLE.forms.UPDATE,ZOHOPEOPLE.leave.READ,ZOHOPEOPLE.leave.CREATE,ZOHOPEOPLE.leave.UPDATE,ZOHOPEOPLE.attendance.ALL}
   employee_fields:
     employee_id: EmployeeID
     email: EmailID

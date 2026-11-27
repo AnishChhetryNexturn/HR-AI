@@ -16,3 +16,4 @@ Check the organization-specific field names, leave types, attendance statuses,
 timezone, and OAuth scopes in `config/app.yaml` before connecting an account.
 This adapter is intended for local demos, not public hosting; OAuth tokens and
 sessions are held in memory and are lost when the server restarts.
+Leave cancellation requires the `ZOHOPEOPLE.leave.UPDATE` OAuth scope.

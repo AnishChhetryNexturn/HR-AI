@@ -244,6 +244,38 @@ class ZohoLeaveRepository:
             )
         return submitted
 
+    def cancel_request(self, employee_id: str, request_id: str) -> LeaveRequest:
+        """Cancel an employee-owned Zoho leave request and verify its resulting status."""
+        request = self.get_request(employee_id, request_id)
+        if _normalized_status(request.status) not in {
+            "pending",
+            "approved",
+            "submitted",
+            "pending_approval",
+            "awaiting_approval",
+        }:
+            raise ConflictError("This leave request is not in a cancellable status.")
+        result = self._client.patch(
+            employee_id,
+            f"/people/api/v3/leave-tracker/leaves/{request_id}",
+        )
+        if result.get("status") != "success":
+            raise IntegrationError("Zoho did not confirm the leave cancellation")
+        try:
+            updated = self.get_request(employee_id, request_id)
+        except NotFoundError:
+            return request.model_copy(update={"status": "CANCELLED"})
+        if _normalized_status(updated.status) in {
+            "cancelled",
+            "canceled",
+            "withdrawn",
+            "cancel_pending",
+        }:
+            return updated
+        raise IntegrationError(
+            "Zoho accepted the leave cancellation, but the updated status could not be verified."
+        )
+
     @staticmethod
     def _map_request(employee_id: str, record: dict[str, Any]) -> LeaveRequest | None:
         leave_type = record.get("leave_type")
@@ -340,3 +372,7 @@ class ZohoLeaveRepository:
         if str(record.get("leave_id", "")) != request_id:
             raise NotFoundError("Leave request was not found for this employee")
         return record
+
+
+def _normalized_status(status: str | None) -> str:
+    return "_".join(status.casefold().replace("-", " ").split()) if status else ""

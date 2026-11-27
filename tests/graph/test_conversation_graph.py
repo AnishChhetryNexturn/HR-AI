@@ -270,6 +270,28 @@ def test_chat_leave_parser_handles_abbreviated_month_ranges() -> None:
     assert draft.clarification is None
     assert [day.leave_date for day in draft.days] == [date(2026, 11, 26), date(2026, 11, 27)]
 
+    separate_dates = parse_leave_draft(
+        "Annual leave on 2026-12-14 and 2026-12-16",
+        container,
+    )
+    assert separate_dates.clarification is None
+    assert [day.leave_date for day in separate_dates.days] == [
+        date(2026, 12, 14),
+        date(2026, 12, 16),
+    ]
+
+    for message in (
+        "Annual leave Dec 14th-16th, 2026",
+        "Annual leave 14th to 16th December 2026",
+    ):
+        ordinal_range = parse_leave_draft(message, container)
+        assert ordinal_range.clarification is None
+        assert [day.leave_date for day in ordinal_range.days] == [
+            date(2026, 12, 14),
+            date(2026, 12, 15),
+            date(2026, 12, 16),
+        ]
+
 
 def test_chat_leave_request_accepts_ordinal_date_follow_up(monkeypatch) -> None:
     monkeypatch.setattr(
