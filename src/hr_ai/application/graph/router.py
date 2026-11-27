@@ -117,8 +117,8 @@ def route_intent(
     prompt_path = services.config_dir / "prompts" / "router.md"
     template = prompt_path.read_text(encoding="utf-8")
     history_limit = services.settings.conversation_history_limit
-    history = state.get("conversation", [])
-    recent_history = history[-history_limit:] if history_limit else []
+    conversation_history = state.get("conversation", [])
+    recent_history = conversation_history[-history_limit:] if history_limit else []
     prompt = (
         f"{template}\nINTENT_EXAMPLES: {json.dumps(intent_config, ensure_ascii=True)}"
         f"\nPENDING_WORKFLOW: {pending}"
