@@ -31,7 +31,12 @@ class FakeLLM:
 
     @staticmethod
     def _route(prompt: str) -> str:
-        message = prompt.partition("USER_MESSAGE:")[2].lower()
+        raw_message = prompt.partition("CURRENT_USER_MESSAGE_JSON:")[2].strip()
+        message = json.loads(raw_message)["message"].lower() if raw_message else ""
+        raw_history = prompt.partition("CONVERSATION_HISTORY:")[2].partition(
+            "\nCURRENT_USER_MESSAGE_JSON:"
+        )[0]
+        history = json.loads(raw_history) if raw_history else []
         raw_examples = prompt.partition("INTENT_EXAMPLES:")[2].partition("\n")[0]
         config = json.loads(raw_examples) if raw_examples else {}
         examples = config.get("intents", config)
@@ -39,16 +44,32 @@ class FakeLLM:
         ignored_terms = set(config.get("ignore_terms", []))
         message_terms = set(message.translate(punctuation).split()) - ignored_terms
         fallback = "out_of_scope" if "out_of_scope" in examples else next(iter(examples), "")
-        best_intent = fallback
-        best_score = 0
-        for intent, config in examples.items():
-            score = 0
-            for example in config.get("examples", []):
-                example_terms = set(example.lower().translate(punctuation).split()) - ignored_terms
-                score = max(score, len(message_terms & example_terms))
-            if score > best_score:
-                best_score = score
-                best_intent = intent
+
+        def find_best(terms: set[str]) -> tuple[str, int]:
+            best_intent = fallback
+            best_score = 0
+            for intent, intent_config in examples.items():
+                score = 0
+                for example in intent_config.get("examples", []):
+                    example_terms = (
+                        set(example.lower().translate(punctuation).split()) - ignored_terms
+                    )
+                    score = max(score, len(terms & example_terms))
+                if score > best_score:
+                    best_score = score
+                    best_intent = intent
+            return best_intent, best_score
+
+        best_intent, best_score = find_best(message_terms)
+        if best_score == 0:
+            previous_user_message = next(
+                (item["content"] for item in reversed(history) if item.get("role") == "user"),
+                "",
+            )
+            previous_terms = (
+                set(previous_user_message.lower().translate(punctuation).split()) - ignored_terms
+            )
+            best_intent, _ = find_best(message_terms | previous_terms)
         return best_intent
 
 

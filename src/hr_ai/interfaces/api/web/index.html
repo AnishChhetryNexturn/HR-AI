@@ -1,0 +1,1077 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7f5">
+    <title>People Desk | HR-AI</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #17231e;
+        --muted: #78827d;
+        --line: #e7ebe7;
+        --paper: #fff;
+        --canvas: #f5f7f5;
+        --green: #196b50;
+        --green-dark: #15533f;
+        --green-soft: #e6f3ed;
+        --lime: #d7ed9f;
+        --amber: #f7edcf;
+        --shadow: 0 18px 55px rgba(30, 55, 43, .07);
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--canvas); color: var(--ink); }
+      button, input { font: inherit; }
+      button { cursor: pointer; }
+      .app { min-height: 100vh; display: grid; grid-template-columns: 248px minmax(0, 1fr); }
+      .sidebar {
+        position: sticky; top: 0; height: 100vh; padding: 28px 17px 20px;
+        background: #fff; border-right: 1px solid var(--line); display: flex; flex-direction: column;
+      }
+      .brand { display: flex; align-items: center; gap: 11px; padding: 0 11px 33px; }
+      .brand-mark { width: 38px; height: 38px; border-radius: 13px; display: grid; place-items: center; color: white; background: var(--green); }
+      .brand-mark svg { width: 22px; }
+      .brand-name { font-size: 15px; font-weight: 750; letter-spacing: -.03em; }
+      .brand-caption { margin-top: 2px; color: var(--muted); font-size: 11px; }
+      .nav-label { padding: 0 12px 10px; color: #a0a9a4; font-size: 10px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+      .nav { display: grid; gap: 5px; }
+      .nav button {
+        display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 12px; border: 0;
+        border-radius: 10px; background: transparent; color: #66716b; text-align: left; font-size: 13px; font-weight: 600;
+      }
+      .nav button:hover { color: var(--green); background: #f5f8f6; }
+      .nav button.active { color: var(--green-dark); background: var(--green-soft); }
+      .nav button[hidden] { display: none; }
+      .nav svg { width: 17px; height: 17px; }
+      .sidebar-bottom { margin-top: auto; }
+      .help-card { padding: 15px; border-radius: 14px; background: #f4f7f4; }
+      .help-card strong { display: block; font-size: 12px; }
+      .help-card p { margin: 6px 0 12px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+      .text-button { padding: 0; border: 0; color: var(--green); background: transparent; font-size: 11px; font-weight: 700; }
+      .main { min-width: 0; }
+      .topbar { height: 74px; padding: 0 46px; display: flex; align-items: center; justify-content: flex-end; gap: 19px; border-bottom: 1px solid var(--line); background: rgba(255,255,255,.72); }
+      .top-status { display: flex; align-items: center; gap: 7px; color: #68756e; font-size: 11px; }
+      .online-dot { width: 7px; height: 7px; border-radius: 50%; background: #35a878; box-shadow: 0 0 0 3px #e6f5ed; }
+      .top-divider { width: 1px; height: 25px; background: var(--line); }
+      .top-user { display: flex; align-items: center; gap: 9px; }
+      .logout-button { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; color: #647069; background: white; font-size: 10px; font-weight: 700; }
+      .avatar { width: 34px; height: 34px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 50%; color: var(--green-dark); background: var(--lime); font-size: 12px; font-weight: 800; }
+      .top-user-name { font-size: 11px; font-weight: 700; }
+      .top-user-role { margin-top: 3px; color: var(--muted); font-size: 10px; }
+      .content { width: min(1120px, 100%); margin: 0 auto; padding: 38px 46px 56px; }
+      .eyebrow { color: var(--green); font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+      h1 { margin: 8px 0 8px; font-size: clamp(26px, 3vw, 35px); letter-spacing: -.055em; line-height: 1.12; }
+      .subhead { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+      .page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 27px; }
+      .date-label { color: #77827c; font-size: 11px; }
+      .grid { display: grid; gap: 16px; }
+      .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 17px; }
+      .card { min-width: 0; padding: 20px; border: 1px solid var(--line); border-radius: 15px; background: var(--paper); box-shadow: 0 4px 18px rgba(30, 55, 43, .025); }
+      .stat-card { min-height: 131px; }
+      .stat-top { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 11px; font-weight: 600; }
+      .stat-icon { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 10px; color: var(--green); background: var(--green-soft); }
+      .stat-icon svg { width: 16px; }
+      .stat-value { margin-top: 15px; font-size: 26px; font-weight: 750; letter-spacing: -.05em; }
+      .stat-foot { margin-top: 4px; color: #89938e; font-size: 10px; }
+      .dash-grid { grid-template-columns: 1.15fr .85fr; align-items: stretch; }
+      .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
+      .card-title { margin: 0; font-size: 14px; letter-spacing: -.02em; }
+      .card-subtitle { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+      .pill { padding: 6px 9px; border-radius: 20px; color: var(--green); background: var(--green-soft); font-size: 10px; font-weight: 700; white-space: nowrap; }
+      .leave-list { display: grid; gap: 17px; }
+      .leave-row-head { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 11px; }
+      .leave-row-head span:last-child { color: #77827c; }
+      .progress { height: 6px; overflow: hidden; border-radius: 9px; background: #edf0ed; }
+      .progress span { display: block; height: 100%; border-radius: inherit; background: #78ba94; }
+      .quick-assistant { position: relative; overflow: hidden; min-height: 245px; padding: 23px; border: 0; color: #fff; background: var(--green-dark); }
+      .quick-assistant:after { position: absolute; right: -40px; bottom: -96px; width: 220px; height: 220px; border: 1px solid rgba(255,255,255,.12); border-radius: 50%; content: ""; box-shadow: 0 0 0 26px rgba(255,255,255,.035), 0 0 0 52px rgba(255,255,255,.025); }
+      .assistant-orb { width: 37px; height: 37px; display: grid; place-items: center; border-radius: 12px; color: var(--green-dark); background: var(--lime); }
+      .assistant-orb svg { width: 20px; }
+      .quick-assistant h2 { position: relative; z-index: 1; margin: 20px 0 8px; font-size: 20px; letter-spacing: -.04em; }
+      .quick-assistant p { position: relative; z-index: 1; max-width: 295px; margin: 0; color: rgba(255,255,255,.7); font-size: 11px; line-height: 1.65; }
+      .assistant-link { position: relative; z-index: 1; margin-top: 18px; padding: 9px 12px; border: 0; border-radius: 8px; color: var(--green-dark); background: var(--lime); font-size: 11px; font-weight: 750; }
+      .recent-card { margin-top: 16px; }
+      .request-list { display: grid; gap: 0; }
+      .request-row { display: flex; justify-content: space-between; gap: 14px; padding: 12px 0; border-top: 1px solid #f0f2f0; font-size: 11px; }
+      .request-row:first-child { border-top: 0; }
+      .request-type { font-weight: 700; text-transform: capitalize; }
+      .request-dates { margin-top: 4px; color: var(--muted); }
+      .status-tag { height: fit-content; padding: 5px 8px; border-radius: 20px; color: #876621; background: var(--amber); font-size: 9px; font-weight: 700; }
+      .profile-layout { grid-template-columns: .8fr 1.2fr; }
+      .profile-hero { padding: 26px; text-align: center; }
+      .profile-avatar { width: 68px; height: 68px; margin: 4px auto 13px; font-size: 21px; }
+      .profile-name { margin: 0; font-size: 18px; letter-spacing: -.04em; }
+      .profile-job { margin: 6px 0 15px; color: var(--muted); font-size: 11px; }
+      .profile-detail { display: flex; justify-content: space-between; gap: 12px; padding: 13px 0; border-top: 1px solid #f0f2f0; font-size: 11px; }
+      .profile-detail span:first-child { color: var(--muted); }
+      .profile-detail span:last-child { font-weight: 650; text-align: right; }
+      .data-table { width: 100%; border-collapse: collapse; }
+      .data-table th { padding: 10px 8px; color: #8a948e; font-size: 9px; font-weight: 750; letter-spacing: .09em; text-align: left; text-transform: uppercase; }
+      .data-table td { padding: 13px 8px; border-top: 1px solid #f0f2f0; font-size: 11px; }
+      .data-table td:first-child { font-weight: 700; text-transform: capitalize; }
+      .metric-grid { grid-template-columns: repeat(3, 1fr); }
+      .metric { padding: 20px; border-radius: 12px; background: #f6f8f6; }
+      .metric-label { color: var(--muted); font-size: 10px; }
+      .metric-value { margin-top: 9px; font-size: 23px; font-weight: 750; letter-spacing: -.04em; }
+      .chat-layout { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 16px; height: min(650px, calc(100vh - 190px)); min-height: 470px; }
+      .chat-panel { display: flex; min-height: 0; flex-direction: column; padding: 0; overflow: hidden; }
+      .chat-top { display: flex; align-items: center; gap: 10px; padding: 16px 19px; border-bottom: 1px solid var(--line); }
+      .chat-top .assistant-orb { width: 33px; height: 33px; }
+      .chat-top-title { font-size: 12px; font-weight: 750; }
+      .chat-restart { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; flex-shrink: 0; }
+      .chat-restart svg { width: 13px; height: 13px; }
+      .chat-restart:hover:not(:disabled) { color: var(--green-dark); background: var(--green-soft); }
+      .chat-restart:disabled { opacity: .55; cursor: wait; }
+      .chat-top-sub { margin-top: 3px; color: var(--muted); font-size: 10px; }
+      .chat-log { display: flex; flex: 1; flex-direction: column; gap: 13px; padding: 20px; overflow: auto; }
+      .message { max-width: min(82%, 500px); padding: 11px 13px; border-radius: 13px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .message.assistant { align-self: flex-start; border: 1px solid #edf0ed; border-top-left-radius: 4px; background: #fafbfa; }
+      .message.regularization-message { width: 100%; max-width: 100%; white-space: normal; }
+      .regularization-message .regularization-dates { max-height: 360px; overflow: auto; }
+      .message.user { align-self: flex-end; border-top-right-radius: 4px; color: white; background: var(--green); }
+      .message.assistant ul { margin: 0 0 10px; padding-inline-start: 20px; white-space: normal; }
+      .message.assistant li + li { margin-top: 4px; }
+      .message.assistant strong { color: var(--ink); font-weight: 750; }
+      .thinking-indicator { display: inline-flex; align-items: center; gap: 5px; min-height: 18px; }
+      .thinking-indicator span { width: 6px; height: 6px; border-radius: 50%; background: var(--green); opacity: .45; animation: thinking-pulse 1.2s ease-in-out infinite; }
+      .thinking-indicator span:nth-child(2) { animation-delay: .15s; }
+      .thinking-indicator span:nth-child(3) { animation-delay: .3s; }
+      @keyframes thinking-pulse {
+        0%, 70%, 100% { opacity: .45; transform: translateY(0); }
+        35% { opacity: 1; transform: translateY(-3px); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .thinking-indicator span { animation: none; }
+      }
+      .message-note { margin-top: 8px; color: #758179; font-size: 10px; }
+      .chat-suggestions { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 18px 12px; }
+      .suggestion { padding: 7px 10px; border: 1px solid var(--line); border-radius: 20px; color: #5f6b64; background: white; font-size: 10px; }
+      .suggestion:hover { border-color: #b6d5c4; color: var(--green); }
+      .chat-form { display: flex; gap: 9px; padding: 13px 16px; border-top: 1px solid var(--line); }
+      .chat-form input { min-width: 0; flex: 1; padding: 11px 13px; border: 1px solid var(--line); border-radius: 9px; outline: 0; font-size: 12px; }
+      .chat-form input:focus { border-color: #8ebba2; box-shadow: 0 0 0 3px #eaf5ee; }
+      .send-button { width: 40px; border: 0; border-radius: 9px; color: white; background: var(--green); }
+      .send-button:hover { background: var(--green-dark); }
+      .send-button svg { width: 17px; vertical-align: middle; }
+      .chat-aside { padding: 18px; }
+      .chat-aside h3 { margin: 0 0 12px; font-size: 12px; }
+      .prompt-list { display: grid; gap: 8px; }
+      .prompt-item { padding: 11px; border: 1px solid var(--line); border-radius: 10px; color: #55625a; background: #fff; text-align: left; font-size: 10px; line-height: 1.45; }
+      .prompt-item:hover { border-color: #b6d5c4; background: #f9fcfa; }
+      .privacy-note { margin-top: 17px; padding: 11px; border-radius: 9px; color: #758179; background: #f6f8f6; font-size: 9px; line-height: 1.55; }
+      .action-button { margin: 10px 8px 0 0; padding: 7px 10px; border: 0; border-radius: 7px; color: white; background: var(--green); font-size: 10px; font-weight: 700; }
+      .action-button.secondary { color: #5d6862; background: #e9edea; }
+      .action-button:disabled { cursor: wait; opacity: .55; }
+      .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+      .form-field { display: grid; gap: 6px; color: #647069; font-size: 10px; font-weight: 700; }
+      .form-field input, .form-field select, .form-field textarea { width: 100%; padding: 10px 11px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: white; font: inherit; font-weight: 400; }
+      .form-field textarea { min-height: 78px; resize: vertical; }
+      .confirmation-check { display: flex; align-items: flex-start; gap: 8px; margin-top: 13px; color: #647069; font-size: 10px; line-height: 1.5; }
+      .confirmation-check input { margin-top: 1px; accent-color: var(--green); }
+      .leave-day-list { display: grid; gap: 8px; margin-top: 12px; }
+      .leave-day-row { display: grid; grid-template-columns: minmax(110px, 1fr) repeat(2, minmax(130px, 1fr)) auto; align-items: end; gap: 9px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; }
+      .leave-day-row .form-field { min-width: 0; }
+      .leave-date-label { align-self: center; font-size: 11px; font-weight: 700; }
+      .leave-review { margin-top: 14px; padding: 13px; border-radius: 9px; background: #f6f8f6; font-size: 11px; line-height: 1.6; }
+      .leave-review[hidden] { display: none; }
+      .leave-day-row button { padding: 8px; border: 0; border-radius: 7px; color: #5d6862; background: #e9edea; }
+      .punch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .regularization-form .form-field { min-width: 0; }
+      .regularization-form .description-field { grid-column: 1 / -1; }
+      .regularization-form [hidden] { display: none; }
+      .regularization-dates { display: grid; gap: 10px; margin-top: 16px; }
+      .regularization-day { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; }
+      .regularization-day legend { padding: 0 5px; font-size: 11px; font-weight: 700; }
+      .regularization-form .punch-actions { margin-top: 16px; }
+      .regularization-form .leave-review { white-space: pre-line; }
+      .regularization-form .leave-review:empty { display: none; }
+      .punch-actions .action-button { margin: 0; padding: 10px 14px; font-size: 11px; }
+      @media (max-width: 640px) {
+        .form-grid { grid-template-columns: 1fr; }
+        .leave-day-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+        .leave-date-label { grid-column: 1 / -1; }
+      }
+      .empty { padding: 20px 0; color: var(--muted); font-size: 11px; text-align: center; }
+      .notice { position: fixed; right: 24px; bottom: 24px; z-index: 10; max-width: 360px; padding: 12px 16px; border-radius: 10px; color: white; background: #263a30; box-shadow: var(--shadow); font-size: 12px; }
+      .notice.error { background: #8b3838; }
+      .loading { color: #8a948e; font-size: 11px; }
+      .mobile-menu { display: none; }
+      @media (max-width: 940px) {
+        .app { grid-template-columns: 205px minmax(0, 1fr); }
+        .content { padding-right: 27px; padding-left: 27px; }
+        .topbar { padding-right: 27px; padding-left: 27px; }
+        .stats { grid-template-columns: repeat(2, 1fr); }
+        .chat-layout { grid-template-columns: minmax(0, 1fr); height: min(680px, calc(100vh - 170px)); }
+        .chat-aside { display: none; }
+      }
+      @media (max-width: 640px) {
+        .app { display: block; }
+        .sidebar { position: static; width: 100%; height: auto; padding: 12px 15px 0; border-right: 0; border-bottom: 1px solid var(--line); }
+        .brand { padding: 0 0 12px; }
+        .nav-label, .sidebar-bottom { display: none; }
+        .nav { display: flex; gap: 4px; padding-bottom: 10px; overflow-x: auto; }
+        .nav button { width: auto; flex: 0 0 auto; padding: 9px 10px; font-size: 11px; }
+        .nav svg { width: 15px; }
+        .topbar { height: 57px; padding: 0 17px; }
+        .content { padding: 27px 16px 38px; }
+        .page-heading { align-items: flex-start; flex-direction: column; }
+        .stats { gap: 9px; }
+        .stat-card { min-height: 116px; padding: 14px; }
+        .stat-value { font-size: 23px; }
+        .dash-grid, .profile-layout { grid-template-columns: 1fr; }
+        .metric-grid { gap: 8px; }
+        .metric { padding: 13px; }
+        .metric-value { font-size: 18px; }
+        .chat-layout { height: calc(100dvh - 230px); min-height: 420px; }
+        .chat-log { padding: 14px; }
+        .message { max-width: 90%; }
+        .top-status { font-size: 0; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.7"/><path d="M8.2 12.2 10.7 14.5l5.2-5.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div><div class="brand-name">People Desk</div><div class="brand-caption">Your HR, in one place</div></div>
+        </div>
+        <div class="nav-label">Workspace</div>
+        <nav class="nav" aria-label="Main navigation">
+          <button class="active" data-page="overview"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/></svg>Overview</button>
+          <button data-page="assistant"><svg viewBox="0 0 24 24" fill="none"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-2.5 2v-6A7.5 7.5 0 1 1 20 11.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 11.5h8M8 8.5h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>AI Assistant</button>
+          <button data-page="profile"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 20c.7-3.1 3.3-5 7-5s6.3 1.9 7 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>My Profile</button>
+          <button data-page="leave"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5.5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 3.5v4M16.5 3.5v4M3.5 10h17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Leave</button>
+          <button data-page="attendance"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19.5h16M6.5 16V10m5.5 6V5m5.5 11v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Attendance</button>
+          <button data-page="regularization" hidden><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 6h14v14H5zM8 4v4m8-4v4M5 10h14m-10 5 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Regularization</button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="help-card"><strong>Need a hand?</strong><p>Your HR assistant can help with policies, leave, and more.</p><button class="text-button" data-go="assistant">Ask the assistant →</button></div>
+        </div>
+      </aside>
+      <main class="main">
+        <header class="topbar">
+          <div class="top-status"><span class="online-dot"></span> <span id="workspace-label">Demo workspace</span></div>
+          <span class="top-divider"></span>
+          <div class="top-user"><div class="avatar" id="top-avatar">--</div><div><div class="top-user-name" id="top-name">Loading profile</div><div class="top-user-role" id="top-role">Employee</div></div></div>
+          <button class="logout-button" id="logout" hidden>Sign out</button>
+        </header>
+        <section class="content" id="content" aria-live="polite"><p class="loading">Loading your workspace…</p></section>
+      </main>
+    </div>
+    <script>
+      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, dailyEntries: [], authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
+      const icons = {
+        leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+        days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+        sparkle: '<svg viewBox="0 0 24 24" fill="none"><path d="m12 3 1.7 6.3L20 11l-6.3 1.7L12 19l-1.7-6.3L4 11l6.3-1.7L12 3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" fill="currentColor"/></svg>'
+      };
+      const threadKey = "hr-ai-demo-thread";
+      const historyKey = "hr-ai-demo-history";
+      let threadId = localStorage.getItem(threadKey) || makeId();
+      localStorage.setItem(threadKey, threadId);
+      let chatHistory = readHistory();
+
+      function makeId() {
+        return globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : `demo-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      }
+      function readHistory() {
+        try { return JSON.parse(localStorage.getItem(historyKey) || "[]"); } catch { return []; }
+      }
+      function saveHistory() { localStorage.setItem(historyKey, JSON.stringify(chatHistory.slice(-40))); }
+      function restartChat() {
+        if (state.busy || (!chatHistory.length && !state.regularizationChatBox)) return;
+        if (!window.confirm("Start a new chat? This clears the conversation from this browser.")) return;
+        threadId = makeId();
+        localStorage.setItem(threadKey, threadId);
+        localStorage.removeItem(historyKey);
+        chatHistory = [];
+        state.regularizationChatBox = null;
+        renderPage();
+        document.getElementById("chat-input")?.focus();
+      }
+      function updateRestartChatButton() {
+        const button = document.getElementById("restart-chat");
+        if (button) button.disabled = state.busy || (!chatHistory.length && !state.regularizationChatBox);
+      }
+      async function api(path, options = {}) {
+        const response = await fetch(path, { headers: { "Content-Type": "application/json", ...(options.headers || {}) }, ...options });
+        if (!response.ok) {
+          let message = `Request failed (${response.status})`;
+          try { const body = await response.json(); message = body.detail || message; } catch {}
+          const error = new Error(message);
+          error.status = response.status;
+          throw error;
+        }
+        return response.json();
+      }
+      function safe(value) {
+        return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+      }
+      function formatAssistantMessage(value) {
+        const formatted = safe(value).replace(/\*\*([^*\r\n]+)\*\*/g, "<strong>$1</strong>");
+        return formatted.replace(/(?:^- [^\r\n]+(?:\r?\n|$))+/gm, (block) => {
+          const items = block.trimEnd().split(/\r?\n/).map((line) => `<li>${line.slice(2)}</li>`);
+          return `<ul>${items.join("")}</ul>`;
+        });
+      }
+      function initials(name) { return (name || "HR").split(/\s+/).slice(0, 2).map((part) => part[0] || "").join("").toUpperCase(); }
+      function showNotice(message, error = false) {
+        document.querySelector(".notice")?.remove();
+        const note = document.createElement("div");
+        note.className = `notice${error ? " error" : ""}`;
+        note.textContent = message;
+        document.body.append(note);
+        setTimeout(() => note.remove(), 4200);
+      }
+      function changePage(page) {
+        state.page = page;
+        document.querySelectorAll(".nav button").forEach((button) => button.classList.toggle("active", button.dataset.page === page));
+        renderPage();
+      }
+      function pageHeading(kicker, title, description, extra = "") {
+        return `<div class="page-heading"><div><div class="eyebrow">${kicker}</div><h1>${title}</h1><p class="subhead">${description}</p></div>${extra}</div>`;
+      }
+      function cardHead(title, subtitle = "", extra = "") {
+        return `<div class="card-head"><div><h2 class="card-title">${title}</h2>${subtitle ? `<p class="card-subtitle">${subtitle}</p>` : ""}</div>${extra}</div>`;
+      }
+      function getBalance(name) { return state.balances.find((item) => item.leave_type === name)?.available_days ?? 0; }
+      function renderOverview() {
+        const totalLeave = state.balances.reduce((sum, item) => sum + Number(item.available_days || 0), 0);
+        const present = state.attendance?.present_days ?? "—";
+        const attendancePercent = state.attendance?.scheduled_days ? Math.round((state.attendance.present_days / state.attendance.scheduled_days) * 100) : null;
+        const requests = state.requests.length ? state.requests.slice(0, 3).map((item) => `<div class="request-row"><div><div class="request-type">${safe(item.leave_type)} leave · ${safe(item.requested_days)} days</div><div class="request-dates">${safe(item.start_date)} – ${safe(item.end_date)}</div></div><span class="status-tag">On record</span></div>`).join("") : '<div class="empty">No leave requests yet.</div>';
+        const leaveRows = state.balances.map((item) => {
+          const used = Number(item.used_days || 0);
+          const total = used + Number(item.available_days || 0);
+          const width = total ? Math.max(0, Math.min(100, (used / total) * 100)) : 0;
+          return `<div><div class="leave-row-head"><span>${safe(item.display_name || item.leave_type)}</span><span>${safe(item.available_days)} days available</span></div><div class="progress"><span style="width:${width}%"></span></div></div>`;
+        }).join("");
+        return `${pageHeading("Your HR at a glance", `Good to see you, ${safe((state.profile?.name || "there").split(" ")[0])}.`, "Here's a quick look at your people essentials.", `<span class="date-label">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</span>`)}
+          <div class="grid stats">
+            <article class="card stat-card"><div class="stat-top"><span>Leave available</span><span class="stat-icon">${icons.leave}</span></div><div class="stat-value">${totalLeave} <small style="font-size:12px;font-weight:600">days</small></div><div class="stat-foot">Across your leave categories</div></article>
+            <article class="card stat-card"><div class="stat-top"><span>Days present</span><span class="stat-icon">${icons.days}</span></div><div class="stat-value">${present}</div><div class="stat-foot">${attendancePercent === null ? "Attendance summary" : `${attendancePercent}% of scheduled days`}</div></article>
+            <article class="card stat-card"><div class="stat-top"><span>Requests on record</span><span class="stat-icon">${icons.days}</span></div><div class="stat-value">${state.requests.length}</div><div class="stat-foot">Your leave request history</div></article>
+          </div>
+          <div class="grid dash-grid">
+            <article class="card">${cardHead("Your leave balance", "A simple breakdown of your available days", '<span class="pill">Updated just now</span>')}<div class="leave-list">${leaveRows || '<div class="empty">No balances available.</div>'}</div></article>
+            <article class="card quick-assistant"><div class="assistant-orb">${icons.sparkle}</div><h2>Have a question?</h2><p>Your HR assistant can help with policies, leave, attendance, and profile updates.</p><button class="assistant-link" data-go="assistant">Chat with your assistant&nbsp; →</button></article>
+          </div>
+          <article class="card recent-card">${cardHead("Recent leave requests", "Your latest requests")}<div class="request-list">${requests}</div></article>`;
+      }
+      function renderProfile() {
+        const person = state.profile || {};
+        const details = [["Employee ID", person.employee_id], ["Email", person.email], ["Department", person.department], ["Manager ID", person.manager_id || "Not assigned"], ...Object.entries(person.attributes || {}).map(([key, value]) => [key.replaceAll("_", " "), value])];
+        return `${pageHeading("Your information", "My profile", "Your employee details, securely loaded from the HR system.")}
+          <div class="grid profile-layout">
+            <article class="card profile-hero"><div class="avatar profile-avatar">${safe(initials(person.name))}</div><h2 class="profile-name">${safe(person.name || "Employee")}</h2><p class="profile-job">${safe(person.job_title || "Team member")}</p><span class="pill">${safe(person.department || "HR profile")}</span><div style="margin-top:20px;text-align:left">${details.slice(0, 3).map(([label, value]) => `<div class="profile-detail"><span>${safe(label)}</span><span>${safe(value || "—")}</span></div>`).join("")}</div></article>
+            <article class="card">${cardHead("Contact details", "For profile changes, ask the assistant; changes require your confirmation.")}${details.slice(3).map(([label, value]) => `<div class="profile-detail"><span style="text-transform:capitalize">${safe(label)}</span><span>${safe(value || "—")}</span></div>`).join("") || '<div class="empty">No additional contact details on file.</div>'}<button class="assistant-link" style="margin-top:20px" data-go="assistant">Request a profile update →</button></article>
+          </div>`;
+      }
+      function renderLeave() {
+        const rows = state.balances.map((item) => `<tr><td>${safe(item.display_name || item.leave_type)}</td><td>${safe(item.available_days)}</td><td>${safe(item.used_days)}</td><td>${Number(item.available_days || 0) + Number(item.used_days || 0)}</td></tr>`).join("");
+        const options = state.balances.map((item) => `<option value="${safe(item.leave_type)}">${safe(item.display_name || item.leave_type)}</option>`).join("");
+        const requests = state.requests.map((item) => `<div class="request-row"><div><div class="request-type">${safe(item.leave_type)} leave · ${safe(item.requested_days)} days</div><div class="request-dates">${safe(item.start_date)} – ${safe(item.end_date)}${item.request_id ? ` · Ref ${safe(item.request_id)}` : ""}</div>${item.request_id ? `<button class="action-button secondary" type="button" data-refresh-leave="${safe(item.request_id)}">Refresh status</button>` : ""}</div><span class="status-tag">${safe(item.status || "On record")}</span></div>`).join("") || '<div class="empty">No leave requests on record.</div>';
+        const leaveDays = state.leaveSelections.map((day) => leaveDayEditorHTML(day)).join("");
+        return `${pageHeading("Time away", "Leave", "Check balances, select full or half days, and review the chargeable dates before submitting.")}
+          <article class="card">${cardHead("Leave balances", "Available and used days by category")}<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Leave type</th><th>Available</th><th>Used</th><th>Total recorded</th></tr></thead><tbody>${rows || '<tr><td colspan="4">No leave balances available.</td></tr>'}</tbody></table></div></article>
+          <article class="card recent-card">${cardHead("Apply for leave", "Choose dates individually; weekends and applicable holidays are checked against your leave type.")}
+            ${options ? `<form id="leave-form">
+              <div class="form-grid">
+                <label class="form-field">Leave type<select name="leave_type" id="leave-type" required>${options}</select></label>
+                <label class="form-field">Reason (optional)<input name="reason" id="leave-reason" maxlength="1000" autocomplete="off"></label>
+                <label class="form-field">Add a date<input name="leave_date" id="leave-date" type="date"></label>
+                <div><button class="action-button secondary" id="add-leave-date" type="button">Add selected date</button></div>
+              </div>
+              <div class="leave-day-list" id="leave-day-picker">${leaveDays || '<div class="empty">Add one or more dates to begin.</div>'}</div>
+              <button class="action-button" id="preview-leave" type="button">Preview chargeable dates</button>
+              <div class="leave-review" id="leave-review" hidden></div>
+            </form>` : '<div class="empty">No configured leave categories are available.</div>'}
+          </article>
+          <article class="card recent-card">${cardHead("Leave requests", "Requests associated with your account")}<div class="request-list">${requests}</div></article>`;
+      }
+      function leaveDayEditorHTML(day) {
+        const halfDay = day.duration === "half_day";
+        const dateLabel = safe(day.leave_date);
+        return `<div class="leave-day-row" data-leave-date="${dateLabel}">
+          <span class="leave-date-label">${dateLabel}</span>
+          <label class="form-field">Duration<select data-leave-duration aria-label="Duration for ${dateLabel}">
+            <option value="full_day" ${halfDay ? "" : "selected"}>Full day</option>
+            <option value="half_day" ${halfDay ? "selected" : ""}>Half day</option>
+          </select></label>
+          <label class="form-field" data-session-wrap ${halfDay ? "" : "hidden"}>Session<select data-leave-session aria-label="Session for ${dateLabel}" ${halfDay ? "required" : "disabled"}>
+            <option value="first_half" ${day.session === "first_half" ? "selected" : ""}>First half</option>
+            <option value="second_half" ${day.session === "second_half" ? "selected" : ""}>Second half</option>
+          </select></label>
+          <button type="button" data-remove-leave-date="${dateLabel}" aria-label="Remove ${dateLabel}">Remove</button>
+        </div>`;
+      }
+      function renderLeaveDayPicker() {
+        const picker = document.getElementById("leave-day-picker");
+        if (!picker) return;
+        picker.innerHTML = state.leaveSelections.length
+          ? state.leaveSelections.map(leaveDayEditorHTML).join("")
+          : '<div class="empty">Add one or more dates to begin.</div>';
+      }
+      function clearLeavePreview() {
+        state.leavePreview = null;
+        const review = document.getElementById("leave-review");
+        if (review) {
+          review.hidden = true;
+          review.innerHTML = "";
+        }
+      }
+      function buildLeaveDraft(form) {
+        if (!state.leaveSelections.length) throw new Error("Add at least one leave date.");
+        const days = [...state.leaveSelections].sort((a, b) => a.leave_date.localeCompare(b.leave_date));
+        const formData = new FormData(form);
+        return {
+          leave_type: formData.get("leave_type"),
+          start_date: days[0].leave_date,
+          end_date: days[days.length - 1].leave_date,
+          reason: formData.get("reason"),
+          days
+        };
+      }
+      function showLeavePreview(preview) {
+        const review = document.getElementById("leave-review");
+        if (!review) return;
+        const chargedDates = preview.days.map((day) => {
+          const duration = day.duration === "half_day"
+            ? `Half day · ${day.session === "first_half" ? "first" : "second"} half`
+            : "Full day";
+          return `<div class="request-row"><span>${safe(day.leave_date)} · ${safe(duration)}</span></div>`;
+        }).join("");
+        const eligibility = preview.eligible
+          ? `<label class="confirmation-check"><input name="confirmed" type="checkbox" required><span>I confirm these chargeable dates and authorize submission to Zoho People for approval.</span></label><button class="action-button" id="submit-leave" type="submit">Submit confirmed request</button>`
+          : `<p role="alert">${safe(preview.reason)}</p>`;
+        review.innerHTML = `<strong>${preview.eligible ? "Review before submitting" : "Unable to submit this request"}</strong>
+          <p>${safe(preview.requested_days)} day(s) requested · ${safe(preview.available_days)} day(s) available</p>
+          <div class="request-list">${chargedDates}</div>${eligibility}`;
+        review.hidden = false;
+      }
+      async function previewLeave(button) {
+        const form = document.getElementById("leave-form");
+        if (!form) return;
+        button.disabled = true;
+        try {
+          const preview = await api("/leave/requests/preview", {
+            method: "POST",
+            body: JSON.stringify({ ...buildLeaveDraft(form), confirmed: false })
+          });
+          state.leavePreview = preview;
+          showLeavePreview(preview);
+        } catch (error) {
+          showNotice(error.message, true);
+        } finally {
+          button.disabled = false;
+        }
+      }
+      async function submitLeave(form, button) {
+        if (!state.leavePreview) {
+          showNotice("Preview the chargeable dates before submitting.", true);
+          return;
+        }
+        button.disabled = true;
+        try {
+          await api("/leave/requests", {
+            method: "POST",
+            body: JSON.stringify({
+              ...buildLeaveDraft(form),
+              expected_days: state.leavePreview.days,
+              confirmed: new FormData(form).get("confirmed") === "on"
+            })
+          });
+          state.leaveSelections = [];
+          clearLeavePreview();
+          await refreshHrData();
+          showNotice("Leave request submitted to HR for approval.");
+        } catch (error) {
+          button.disabled = false;
+          if (error.status === 409) clearLeavePreview();
+          showNotice(error.message, true);
+        }
+      }
+      async function refreshLeaveStatus(requestId, button) {
+        button.disabled = true;
+        try {
+          const updated = await api(`/leave/requests/${encodeURIComponent(requestId)}`);
+          state.requests = state.requests.map((item) => item.request_id === requestId ? updated : item);
+          renderPage();
+          showNotice("Leave request status refreshed.");
+        } catch (error) {
+          button.disabled = false;
+          showNotice(error.message, true);
+        }
+      }
+      function regularizationFields(singleDay) {
+        return `<div class="form-grid">
+          ${singleDay ? '<label class="form-field">Worked date *<input name="worked_date" type="date" required></label>' : ""}
+          <label class="form-field">Reason${singleDay ? " *" : ""}<select name="reason" ${singleDay ? "required" : ""}>
+            ${singleDay ? "" : '<option value="">Skip this date</option>'}
+            <option>Forgot to check-in</option><option>Forgot to check-out</option>
+          </select></label>
+          <label class="form-field">Missing punch time *<input name="missing_time" type="time" ${singleDay ? "required" : "disabled"}></label>
+          <label class="form-field">Check-out time (if both punches are missing)<input name="check_out_time" type="time" ${singleDay ? "" : "disabled"}></label>
+          <label class="form-field description-field">Description<input name="description" maxlength="500" ${singleDay ? "" : "disabled"}></label>
+        </div>`;
+      }
+      function regularizationFormMarkup() {
+        return `<form id="regularization-form" class="regularization-form">
+            <div class="form-grid">
+              <label class="form-field">Period *<select name="period" required>
+                <option>Day</option><option>Week</option><option>Month</option><option>Custom</option>
+              </select></label>
+              <label class="form-field" data-range-start hidden>Start date *<input name="range_start" type="date" disabled></label>
+              <label class="form-field" data-range-end hidden>End date *<input name="range_end" type="date" disabled></label>
+            </div>
+            <div class="regularization-dates" data-regularization-dates>${regularizationFields(true)}</div>
+            <div class="punch-actions">
+              <button class="action-button secondary" type="submit">Preview correction</button>
+              <button class="action-button" type="button" data-confirm-correction disabled>Confirm and submit</button>
+            </div>
+            <div class="leave-review" role="status" data-correction-status></div>
+          </form>`;
+      }
+      function renderRegularization() {
+        return `${pageHeading("Time & attendance", "Regularization", "Correct missed attendance punches for one or more worked dates.")}
+          <article class="card">${cardHead("Apply for regularization", "Enter times in 24-hour format (for example, 17:30) using your organization's timezone.")}
+          ${regularizationFormMarkup()}</article>`;
+      }
+      function regularizationWindow(period, startValue, endValue) {
+        if (!startValue || (period === "Custom" && !endValue)) return null;
+        const start = new Date(`${startValue}T00:00:00Z`);
+        const end = new Date(`${(period === "Custom" ? endValue : startValue)}T00:00:00Z`);
+        if (period === "Week") {
+          start.setUTCDate(start.getUTCDate() - start.getUTCDay());
+          end.setTime(start.getTime());
+          end.setUTCDate(end.getUTCDate() + 6);
+        } else if (period === "Month") {
+          start.setUTCDate(1);
+          end.setUTCMonth(end.getUTCMonth() + 1, 0);
+        }
+        if (end < start || end - start >= 31 * 86400000) return null;
+        const isoDate = (date) => date.toISOString().slice(0, 10);
+        return { period, start_date: isoDate(start), end_date: isoDate(end) };
+      }
+      function bindRegularization(form, submitInChat = null) {
+        const previewButton = form.querySelector('[type="submit"]');
+        const confirmButton = form.querySelector("[data-confirm-correction]");
+        const status = form.querySelector("[data-correction-status]");
+        const dates = form.querySelector("[data-regularization-dates]");
+        const period = form.elements.period;
+        const start = form.elements.range_start;
+        const end = form.elements.range_end;
+        let reviewed = null;
+        let window = null;
+        const clearPreview = () => {
+          reviewed = null;
+          confirmButton.disabled = true;
+          status.textContent = "";
+        };
+        const updateDateFields = () => {
+          const singleDay = period.value === "Day";
+          const custom = period.value === "Custom";
+          start.disabled = !custom;
+          start.required = custom;
+          end.disabled = !custom;
+          end.required = custom;
+          form.querySelector("[data-range-start]").hidden = !custom;
+          form.querySelector("[data-range-end]").hidden = !custom;
+          const now = new Date();
+          const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))
+            .toISOString().slice(0, 10);
+          window = singleDay ? null : regularizationWindow(
+            period.value, custom ? start.value : today, end.value
+          );
+          if (singleDay) {
+            dates.innerHTML = regularizationFields(true);
+            return;
+          }
+          if (!window) {
+            dates.replaceChildren();
+            if (custom && start.value && end.value) {
+              status.textContent = "Select a date range of 1 to 31 days.";
+            }
+            return;
+          }
+          const day = new Date(`${window.start_date}T00:00:00Z`);
+          const last = new Date(`${window.end_date}T00:00:00Z`);
+          const label = new Intl.DateTimeFormat(undefined, {
+            weekday: "short", year: "numeric", month: "short", day: "numeric", timeZone: "UTC"
+          });
+          const rows = [];
+          while (day <= last) {
+            const iso = day.toISOString().slice(0, 10);
+            rows.push(`<fieldset class="regularization-day" data-date="${iso}"><legend>${safe(label.format(day))}</legend>${regularizationFields(false)}</fieldset>`);
+            day.setUTCDate(day.getUTCDate() + 1);
+          }
+          dates.innerHTML = `<p class="card-subtitle">Choose a reason for each date you want to correct.</p>${rows.join("")}`;
+        };
+        const setBusy = (active) => {
+          for (const field of form.querySelectorAll("input, select")) {
+            if (active) {
+              field.dataset.wasDisabled = String(field.disabled);
+              field.disabled = true;
+            } else {
+              field.disabled = field.dataset.wasDisabled === "true";
+              delete field.dataset.wasDisabled;
+            }
+          }
+          previewButton.disabled = active;
+          confirmButton.disabled = active || !reviewed;
+        };
+        const readPunch = (row, workedDate) => {
+          const fieldValue = (name) => row.querySelector(`[name="${name}"]`).value;
+          return {
+            worked_date: workedDate,
+            reason: fieldValue("reason"),
+            missing_time: fieldValue("missing_time"),
+            check_out_time: fieldValue("check_out_time") || null,
+            description: fieldValue("description")
+          };
+        };
+        form.addEventListener("input", (event) => {
+          clearPreview();
+          if ([period, start, end].includes(event.target)) {
+            updateDateFields();
+          } else if (event.target.name === "reason") {
+            const row = event.target.closest(".regularization-day");
+            if (row) {
+              const selected = Boolean(event.target.value);
+              row.querySelectorAll("input").forEach((field) => { field.disabled = !selected; });
+              row.querySelector('[name="missing_time"]').required = selected;
+            }
+          }
+        });
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (previewButton.disabled) return;
+          clearPreview();
+          const singleDay = period.value === "Day";
+          const path = "/attendance/regularization" + (singleDay ? "" : "/range");
+          let draft;
+          if (singleDay) {
+            draft = readPunch(dates, form.elements.worked_date.value);
+          } else {
+            if (!window) {
+              status.textContent = "Select a date range of 1 to 31 days.";
+              return;
+            }
+            const punches = [...dates.querySelectorAll(".regularization-day")]
+              .map((row) => readPunch(row, row.dataset.date))
+              .filter((punch) => punch.reason);
+            if (!punches.length) {
+              status.textContent = "Choose a reason for at least one worked date.";
+              return;
+            }
+            draft = { window, punches };
+          }
+          setBusy(true);
+          status.textContent = "Checking attendance…";
+          try {
+            const expected = await api(`${path}/preview`, { method: "POST", body: JSON.stringify(draft) });
+            const payload = { ...(singleDay ? { punch: draft } : draft), expected, confirmed: true };
+            reviewed = { path, payload };
+            const lines = (singleDay ? [expected] : expected).map((correction) =>
+              `${correction.worked_date} · ${correction.check_in.slice(0, 5)}–${correction.check_out.slice(0, 5)}`);
+            status.textContent = ["Review your corrections", ...lines, "Confirm to send to Zoho People."].join("\n");
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            setBusy(false);
+          }
+        });
+        confirmButton.addEventListener("click", async () => {
+          if (!reviewed || confirmButton.disabled) return;
+          const { path, payload } = reviewed;
+          reviewed = null;
+          setBusy(true);
+          status.textContent = "Submitting correction…";
+          try {
+            if (submitInChat) {
+              await submitInChat(payload);
+              return;
+            }
+            const result = await api(path, { method: "POST", body: JSON.stringify(payload) });
+            form.reset();
+            status.textContent = `Request ${result.request_id} · ${result.status}`;
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            setBusy(false);
+            if (payload.window && period.value === "Day") updateDateFields();
+          }
+        });
+      }
+      function renderAttendance() {
+        const record = state.attendance || {};
+        const ratio = record.scheduled_days ? Math.round((record.present_days / record.scheduled_days) * 100) : 0;
+        const punches = state.dailyEntries.map((entry) => `<div class="request-row"><div><div class="request-type">${safe(entry.attendance_date)}</div><div class="request-dates">Check in: ${safe(entry.check_in ? new Date(entry.check_in).toLocaleTimeString() : "—")} · Check out: ${safe(entry.check_out ? new Date(entry.check_out).toLocaleTimeString() : "—")}</div></div><span class="status-tag">${entry.check_in && !entry.check_out ? "On shift" : "Recorded"}</span></div>`).join("") || '<div class="empty">No punches recorded today.</div>';
+        return `${pageHeading("Time & attendance", "Attendance", "Review today's recorded punches and your attendance summary.")}
+          <article class="card">${cardHead("Today's attendance")}
+            <div class="request-list" style="margin-top:16px">${punches}</div>
+          </article>
+          <article class="card recent-card">${cardHead("Attendance summary", record.period_start && record.period_end ? `${safe(record.period_start)} to ${safe(record.period_end)}` : "Current month", '<span class="pill">Summary</span>')}
+            <div class="grid metric-grid"><div class="metric"><div class="metric-label">Scheduled days</div><div class="metric-value">${safe(record.scheduled_days ?? "—")}</div></div><div class="metric"><div class="metric-label">Present days</div><div class="metric-value">${safe(record.present_days ?? "—")}</div></div><div class="metric"><div class="metric-label">Unpaid days</div><div class="metric-value">${safe(record.unpaid_days ?? "—")}</div></div></div>
+            <div style="margin-top:22px"><div class="leave-row-head"><span>Attendance rate</span><span>${record.scheduled_days ? `${ratio}%` : "—"}</span></div><div class="progress" style="height:9px"><span style="width:${ratio}%"></span></div></div>
+          </article>`;
+      }
+      let welcomeRequest;
+      function loadChatWelcome() {
+        if (state.chatWelcome || welcomeRequest || chatHistory.length) return;
+        welcomeRequest = api("/chat/welcome").then(({ response }) => {
+          state.chatWelcome = response;
+          const welcome = document.querySelector("[data-chat-welcome]");
+          if (welcome) welcome.innerHTML = formatAssistantMessage(response);
+        }).catch(() => {
+          // Keep the local greeting when the welcome endpoint is unavailable.
+        }).finally(() => { welcomeRequest = null; });
+      }
+      function renderChat() {
+        const chatMessages = chatHistory.length ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${item.role === "assistant" ? formatAssistantMessage(item.text) : safe(item.text)}${item.citations?.length ? `<div class="message-note">Sources: ${item.citations.map(safe).join(", ")}</div>` : ""}</div>`).join("") : `<div class="message assistant" data-chat-welcome>${state.chatWelcome
+          ? formatAssistantMessage(state.chatWelcome)
+          : `Hi, <strong>${safe(state.profile?.name?.trim().split(/\s+/)[0] || "there")}</strong>! Ask an HR question or choose a suggestion below to get started.`}</div>`;
+        return `${pageHeading("Here to help", "AI Assistant", "Ask a question in plain language. Profile changes will always ask for your confirmation first.")}
+          <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">People Assistant</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> ${state.authRequired ? "Connected · Zoho People" : "Available · Demo mode"}</div></div>
+            <button class="logout-button chat-restart" id="restart-chat" type="button"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Restart chat</button></div>
+            <div class="chat-log" id="chat-log">${chatMessages}</div>
+            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Apply my leave">Apply for leave</button><button type="button" class="suggestion" data-prompt="Show my attendance status">Attendance status</button>${state.authRequired ? '<button type="button" class="suggestion" data-prompt="Apply for regularization">Regularization</button>' : ""}</div>
+            <form class="chat-form" id="chat-form"><input id="chat-input" autocomplete="off" placeholder="Ask your HR assistant…" aria-label="Message"><button class="send-button" id="send-button" aria-label="Send message"><svg viewBox="0 0 24 24" fill="none"><path d="m4 4 16 8-16 8 3-8-3-8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></form></section>
+            <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="How much annual leave do I have?">How much annual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button></div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
+      }
+      function renderPage() {
+        const content = document.getElementById("content");
+        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance, regularization: renderRegularization };
+        const balanceError = state.balanceError
+          ? `<article class="card" role="alert"><p class="subhead">Leave balances couldn't be loaded: ${safe(state.balanceError)}</p><button class="assistant-link" data-retry-balances>Retry leave balances</button></article>`
+          : "";
+        content.innerHTML = `${balanceError}${(renderers[state.page] || renderOverview)()}`;
+        content.querySelector("[data-retry-balances]")?.addEventListener("click", retryBalances);
+        if (state.page === "assistant") {
+          const log = document.getElementById("chat-log");
+          if (state.regularizationChatBox) log.append(state.regularizationChatBox);
+          if (chatHistory.length) log.scrollTop = log.scrollHeight;
+          loadChatWelcome();
+          updateChatRegularizationControls();
+          updateRestartChatButton();
+          document.getElementById("restart-chat").addEventListener("click", restartChat);
+          document.getElementById("chat-form").addEventListener("submit", (event) => {
+            event.preventDefault();
+            const input = document.getElementById("chat-input");
+            sendMessage(input.value);
+          });
+          content.querySelectorAll("[data-prompt]").forEach((button) => button.addEventListener("click", () => {
+            const input = document.getElementById("chat-input");
+            input.value = button.dataset.prompt || "";
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+          }));
+        }
+        const leaveForm = document.getElementById("leave-form");
+        if (leaveForm) {
+          renderLeaveDayPicker();
+          if (state.leavePreview) showLeavePreview(state.leavePreview);
+          leaveForm.querySelector("#add-leave-date").addEventListener("click", () => {
+            const input = leaveForm.querySelector("#leave-date");
+            if (!input.value) {
+              showNotice("Choose a date to add.", true);
+              return;
+            }
+            if (state.leaveSelections.some((day) => day.leave_date === input.value)) {
+              showNotice("That date is already in your request.", true);
+              return;
+            }
+            state.leaveSelections.push({
+              leave_date: input.value,
+              duration: "full_day",
+              session: null
+            });
+            state.leaveSelections.sort((a, b) => a.leave_date.localeCompare(b.leave_date));
+            clearLeavePreview();
+            input.value = "";
+            renderLeaveDayPicker();
+          });
+          leaveForm.querySelector("#leave-day-picker").addEventListener("change", (event) => {
+            const target = event.target;
+            const row = target.closest("[data-leave-date]");
+            if (!row) return;
+            const selection = state.leaveSelections.find((day) => day.leave_date === row.dataset.leaveDate);
+            if (!selection) return;
+            if (target.matches("[data-leave-duration]")) {
+              selection.duration = target.value;
+              selection.session = target.value === "half_day" ? "first_half" : null;
+            } else if (target.matches("[data-leave-session]")) {
+              selection.session = target.value;
+            }
+            clearLeavePreview();
+            renderLeaveDayPicker();
+          });
+          leaveForm.querySelector("#leave-day-picker").addEventListener("click", (event) => {
+            const button = event.target.closest("[data-remove-leave-date]");
+            if (!button) return;
+            state.leaveSelections = state.leaveSelections.filter((day) => day.leave_date !== button.dataset.removeLeaveDate);
+            clearLeavePreview();
+            renderLeaveDayPicker();
+          });
+          leaveForm.querySelector("#leave-type").addEventListener("change", clearLeavePreview);
+          leaveForm.querySelector("#preview-leave").addEventListener("click", (event) => {
+            clearLeavePreview();
+            previewLeave(event.currentTarget);
+          });
+          leaveForm.addEventListener("submit", (event) => {
+            event.preventDefault();
+            submitLeave(leaveForm, event.submitter || leaveForm.querySelector("#submit-leave"));
+          });
+        }
+        content.querySelectorAll("[data-refresh-leave]").forEach((button) => {
+          button.addEventListener("click", () => refreshLeaveStatus(button.dataset.refreshLeave, button));
+        });
+        const regularizationForm = content.querySelector("#regularization-form");
+        if (regularizationForm && !state.regularizationChatBox?.contains(regularizationForm)) {
+          bindRegularization(regularizationForm);
+        }
+        content.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => changePage(button.dataset.go)));
+      }
+      function updateHeader() {
+        const profile = state.profile;
+        if (!profile) return;
+        document.getElementById("workspace-label").textContent = state.authRequired ? "Zoho People" : "Demo workspace";
+        document.getElementById("top-avatar").textContent = initials(profile.name);
+        document.getElementById("top-name").textContent = profile.name;
+        document.getElementById("top-role").textContent = profile.job_title;
+        document.getElementById("logout").hidden = !state.authRequired;
+      }
+      async function loadWorkspace() {
+        try {
+          const auth = await api("/auth/status");
+          if (auth.login_required && !auth.authenticated) {
+            window.location.assign("/auth/login");
+            return;
+          }
+          state.authRequired = auth.login_required;
+          document.querySelector('[data-page="regularization"]').hidden = !state.authRequired;
+          const balancesPromise = api("/leave/balances").then(
+            (balances) => ({ balances, error: null }),
+            (error) => ({ balances: null, error: error.message })
+          );
+          const [profile, balanceResult, requests, attendance, dailyEntries] = await Promise.all([
+            api("/me"), balancesPromise, api("/leave/requests"), api("/attendance"), api("/attendance/today")
+          ]);
+          Object.assign(state, { profile, requests, attendance, dailyEntries });
+          state.balances = balanceResult.balances || [];
+          state.balanceError = balanceResult.error;
+          updateHeader();
+          renderPage();
+        } catch (error) {
+          document.getElementById("content").innerHTML = `${pageHeading("Connection issue", "Can't load your workspace", "The API didn't return your HR data. Check that the server is running, then try again.")}<article class="card"><p class="subhead">${safe(error.message)}</p><button class="assistant-link" id="retry">Try again</button></article>`;
+          document.getElementById("retry").addEventListener("click", loadWorkspace);
+          showNotice(error.message, true);
+        }
+      }
+      async function retryBalances(event) {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          state.balances = await api("/leave/balances");
+          state.balanceError = null;
+          renderPage();
+          showNotice("Leave balances refreshed.");
+        } catch (error) {
+          state.balanceError = error.message;
+          renderPage();
+          showNotice(error.message, true);
+        }
+      }
+      function appendMessage(role, text, citations = []) {
+        chatHistory.push({ role, text, citations });
+        saveHistory();
+        renderPage();
+      }
+      function updateChatRegularizationControls() {
+        const blocked = Boolean(state.regularizationChatBox);
+        for (const id of ["chat-input", "send-button"]) {
+          const element = document.getElementById(id);
+          if (element) element.disabled = blocked;
+        }
+      }
+      function addRegularizationConfirmation(interrupt) {
+        const box = document.createElement("div");
+        box.className = "message assistant regularization-message";
+        box.innerHTML = `${cardHead("Apply for regularization", "Enter times in 24-hour format using your organization's timezone.")}
+          ${regularizationFormMarkup()}`;
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "action-button secondary";
+        cancel.textContent = "Cancel";
+        box.append(cancel);
+        const form = box.querySelector("form");
+        bindRegularization(form, (payload) =>
+          resumeChat({ ...payload, approved: true }, box, interrupt));
+        if (interrupt.draft) {
+          const { worked_date, reason, missing_time } = interrupt.draft;
+          form.elements.worked_date.value = worked_date;
+          form.elements.reason.value = reason;
+          form.elements.missing_time.value = missing_time;
+        }
+        cancel.addEventListener("click", () => resumeChat({ approved: false }, box, interrupt));
+        state.regularizationChatBox = box;
+        const log = document.getElementById("chat-log");
+        log.append(box);
+        log.scrollTop = log.scrollHeight;
+        updateChatRegularizationControls();
+        if (interrupt.draft) form.requestSubmit();
+      }
+      function addConfirmation(interrupt) {
+        if (interrupt.kind === "regularization_confirmation") {
+          addRegularizationConfirmation(interrupt);
+          return;
+        }
+        const log = document.getElementById("chat-log");
+        const box = document.createElement("div");
+        box.className = "message assistant";
+        const message = document.createElement("div");
+        let approvalText = "Confirm";
+        let resumePayload = { approved: true };
+        if (interrupt.kind === "profile_update_confirmation") {
+          const changes = interrupt.changes && typeof interrupt.changes === "object"
+            ? Object.entries(interrupt.changes).map(([key, value]) => `${key.replaceAll("_", " ")}: ${value}`).join("\n")
+            : "Review the proposed change.";
+          message.textContent = `Please confirm this profile update:\n${changes}`;
+          approvalText = "Confirm update";
+        } else if (interrupt.kind === "leave_request_confirmation") {
+          const selectedDays = (interrupt.days || []).map((day) => {
+            const duration = day.duration === "half_day"
+              ? `Half day · ${day.session === "first_half" ? "first" : "second"} half`
+              : "Full day";
+            return `${day.leave_date}: ${duration}`;
+          }).join("\n");
+          message.textContent = `Submit ${interrupt.leave_type} for ${interrupt.requested_days} day(s)?\nAvailable: ${interrupt.available_days} day(s)\n${selectedDays}`;
+          approvalText = "Submit leave request";
+          resumePayload.expected_days = interrupt.days || [];
+        } else {
+          message.textContent = "Review and confirm this requested change.";
+        }
+        const approve = document.createElement("button");
+        approve.className = "action-button";
+        approve.textContent = approvalText;
+        approve.addEventListener("click", () => resumeChat(resumePayload, box, interrupt));
+        const decline = document.createElement("button");
+        decline.className = "action-button secondary";
+        decline.textContent = interrupt.kind === "leave_cancel_confirmation" ? "Keep leave" : "Cancel";
+        decline.addEventListener("click", () => resumeChat({ approved: false }, box, interrupt));
+        box.append(message, approve, decline);
+        log.append(box);
+        log.scrollTop = log.scrollHeight;
+      }
+      async function resumeChat(payload, confirmationBox, interrupt) {
+        if (state.busy) return;
+        state.busy = true;
+        updateRestartChatButton();
+        let resumeRequested = false;
+        const isRegularization = interrupt.kind === "regularization_confirmation";
+        confirmationBox.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+        try {
+          resumeRequested = true;
+          const result = await api("/chat", { method: "POST", body: JSON.stringify({ thread_id: threadId, resume_payload: payload }) });
+          resumeRequested = false;
+          confirmationBox.remove();
+          if (isRegularization) state.regularizationChatBox = null;
+          appendMessage("assistant", result.response || (payload.approved ? "Update confirmed." : "Update cancelled."));
+          if (isRegularization) return;
+          showNotice(payload.approved ? "Confirmed action completed." : "No changes made.");
+          if (interrupt.kind === "leave_request_confirmation") {
+            await refreshHrData();
+          } else {
+            await refreshProfile();
+          }
+        } catch (error) {
+          if (resumeRequested) {
+            confirmationBox.remove();
+            if (isRegularization) state.regularizationChatBox = null;
+            const actionConfirmation = isRegularization
+              || interrupt.kind === "leave_request_confirmation";
+            const hasActionableStatus = [400, 401, 403, 409, 422].includes(error.status);
+            const detail = actionConfirmation && !hasActionableStatus
+              ? `${error.message} Check Zoho People before retrying.`
+              : error.message;
+            appendMessage("assistant", detail);
+          } else if (confirmationBox.isConnected) {
+            confirmationBox.querySelectorAll("button").forEach((button) => { button.disabled = false; });
+          }
+          showNotice(error.message, true);
+        } finally {
+          state.busy = false;
+          updateRestartChatButton();
+        }
+      }
+      async function refreshProfile() {
+        try { state.profile = await api("/me"); updateHeader(); }
+        catch (error) { showNotice(error.message, true); }
+      }
+      async function refreshHrData() {
+        const [profile, balances, requests, attendance, dailyEntries] = await Promise.all([
+          api("/me"), api("/leave/balances"), api("/leave/requests"), api("/attendance"), api("/attendance/today")
+        ]);
+        Object.assign(state, { profile, balances, requests, attendance, dailyEntries });
+        updateHeader();
+        renderPage();
+      }
+      async function sendMessage(rawMessage) {
+        const message = String(rawMessage || "").trim();
+        if (!message || state.busy || state.regularizationChatBox) return;
+        state.busy = true;
+        appendMessage("user", message);
+        const input = document.getElementById("chat-input");
+        const button = document.getElementById("send-button");
+        if (input) input.value = "";
+        if (button) button.disabled = true;
+        const waiting = document.createElement("div");
+        waiting.className = "message assistant";
+        waiting.setAttribute("role", "status");
+        waiting.setAttribute("aria-label", "Assistant is thinking");
+        waiting.innerHTML = '<span class="thinking-indicator" aria-hidden="true"><span></span><span></span><span></span></span>';
+        const log = document.getElementById("chat-log");
+        if (log) {
+          log.append(waiting);
+          log.scrollTop = log.scrollHeight;
+        }
+        try {
+          const result = await api("/chat", { method: "POST", body: JSON.stringify({ thread_id: threadId, message }) });
+          waiting.remove();
+          if (result.response) appendMessage("assistant", result.response, result.citations || []);
+          if (result.interrupts?.length) {
+            if (state.page !== "assistant") changePage("assistant");
+            result.interrupts.forEach(addConfirmation);
+          }
+          if (!result.response && !result.interrupts?.length) appendMessage("assistant", "I couldn't prepare a response. Please try again.");
+        } catch (error) {
+          waiting.remove();
+          const detail = error.status === 401 || error.status === 403
+            ? error.message
+            : `I couldn't complete that request: ${error.message}`;
+          appendMessage("assistant", detail);
+          showNotice(error.message, true);
+        } finally {
+          state.busy = false;
+          updateRestartChatButton();
+          const currentInput = document.getElementById("chat-input");
+          const currentButton = document.getElementById("send-button");
+          if (currentInput) currentInput.focus();
+          if (currentButton) currentButton.disabled = Boolean(state.regularizationChatBox);
+        }
+      }
+      document.querySelectorAll(".nav button").forEach((button) => button.addEventListener("click", () => changePage(button.dataset.page)));
+      document.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => changePage(button.dataset.go)));
+      document.getElementById("logout").addEventListener("click", async () => {
+        await fetch("/auth/logout", { method: "POST" });
+        window.location.assign("/");
+      });
+      loadWorkspace();
+    </script>
+  </body>
+</html>

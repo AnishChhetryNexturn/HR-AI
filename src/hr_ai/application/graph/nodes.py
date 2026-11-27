@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from hr_ai.application.graph.router import route_intent
@@ -5,11 +6,31 @@ from hr_ai.application.graph.state import GraphState
 from hr_ai.application.registry import FeatureRegistry, feature_package_path
 from hr_ai.application.runtime import RuntimeServices
 
+_GREETING = re.compile(
+    r"^\s*(good morning|good afternoon|good evening|(?:hi|hello|hey)(?: there)?)\b",
+    re.IGNORECASE,
+)
+
 
 def load_employee_context(state: GraphState, services: RuntimeServices) -> dict[str, Any]:
-    """Load employee context using identity supplied by verified authentication."""
+    """Load verified employee context and clear per-turn outputs without clearing history."""
     employee = services.employee_repo.get_employee(state["employee_id"])
-    return {"employee": employee}
+    original = state["message"]
+    greeting = _GREETING.match(original)
+    request = original[greeting.end() :].lstrip(" ,.!?:;\u2013\u2014-\t\r\n") if greeting else ""
+    return {
+        "employee": employee,
+        "original_message": original,
+        "message": request or original,
+        "greeting": f"{greeting.group(1).capitalize()}!" if greeting and request else "",
+        "intent": "",
+        "response": "",
+        "citations": [],
+        "grounding_passed": False,
+        "pending_changes": {},
+        "previous_request_history": state.get("request_history", ""),
+        "request_history": "",
+    }
 
 
 def grounding_guardrail(state: GraphState) -> dict[str, bool | str]:
@@ -20,20 +41,27 @@ def grounding_guardrail(state: GraphState) -> dict[str, bool | str]:
     return {"grounding_passed": True}
 
 
-def response_formatter(state: GraphState) -> dict[str, list[dict[str, str]]]:
+def response_formatter(state: GraphState) -> dict[str, Any]:
     """Append the assistant response to persisted conversation history."""
+    greeting = state.get("greeting", "")
+    response = state.get("response", "")
+    if greeting and state.get("intent") != "welcome":
+        response = f"{greeting} {response}"
     conversation = list(state.get("conversation", []))
     conversation.extend(
         [
-            {"role": "user", "content": state.get("message", "")},
-            {"role": "assistant", "content": state.get("response", "")},
+            {"role": "user", "content": state.get("original_message", state.get("message", ""))},
+            {"role": "assistant", "content": response},
         ]
     )
-    return {"conversation": conversation}
+    return {"conversation": conversation, "response": response}
 
 
 def out_of_scope(state: GraphState, services: RuntimeServices) -> dict[str, str]:
     """Return the configured refusal template for unsupported requests."""
+    response = state.get("response", "").strip()
+    if response:
+        return {"response": response}
     text = (services.config_dir / "prompts" / "refusal.md").read_text(encoding="utf-8")
     return {"response": text.strip()}
 
@@ -49,12 +77,13 @@ def build_main_graph(services: RuntimeServices) -> Any:
     path, package = feature_package_path()
     registry.discover(path, package, services)
     routes = registry.enabled_graphs(services.settings.features)
+    allowed_intents = {*routes, "out_of_scope"}
 
     from langgraph.graph import END, START, StateGraph
 
     graph = StateGraph(GraphState)
     graph.add_node("load_employee_context", lambda state: load_employee_context(state, services))
-    graph.add_node("intent_router", lambda state: route_intent(state, services))
+    graph.add_node("intent_router", lambda state: route_intent(state, services, allowed_intents))
     for _intent, (node_name, subgraph) in routes.items():
         graph.add_node(node_name, subgraph)
     graph.add_node("out_of_scope", lambda state: out_of_scope(state, services))

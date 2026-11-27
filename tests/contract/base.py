@@ -10,8 +10,8 @@ from hr_ai.domain.ports.auth import Authenticator
 from hr_ai.domain.ports.employee_repo import EmployeeRepository
 from hr_ai.domain.ports.leave_repo import LeaveRepository
 from hr_ai.domain.ports.llm_provider import LLMProvider
+from hr_ai.domain.ports.oauth_login import OAuthLogin
 from hr_ai.domain.ports.org_graph import OrganizationGraph
-from hr_ai.domain.ports.payroll_repo import PayrollRepository
 from hr_ai.domain.ports.policy_retriever import PolicyRetriever
 
 
@@ -42,7 +42,10 @@ class LeaveRepositoryContract:
             end_date=date(2027, 1, 4),
             requested_days=1,
         )
-        assert repository.create_request(request) == request
+        created = repository.create_request(request)
+        assert created.employee_id == request.employee_id
+        assert created.request_id is not None
+        assert repository.get_request("E1001", created.request_id) == created
 
 
 class AttendanceRepositoryContract:
@@ -52,15 +55,6 @@ class AttendanceRepositoryContract:
     def verify(repository: AttendanceRepository) -> None:
         record = repository.get_summary("E1001", date(2026, 10, 1), date(2026, 10, 31))
         assert record.scheduled_days >= record.present_days
-
-
-class PayrollRepositoryContract:
-    """Assertions every payroll repository adapter must satisfy."""
-
-    @staticmethod
-    def verify(repository: PayrollRepository) -> None:
-        payslip = repository.get_payslip("E1001", "2026-10")
-        assert payslip.net_pay == payslip.gross_pay - payslip.deductions
 
 
 class PolicyRetrieverContract:
@@ -96,6 +90,17 @@ class AuthenticatorContract:
     @staticmethod
     def verify(authenticator: Authenticator) -> None:
         assert authenticator.authenticate(None) == "E1001"
+
+
+class OAuthLoginContract:
+    """Assertions every interactive OAuth login adapter must satisfy."""
+
+    @staticmethod
+    def verify(oauth_login: OAuthLogin) -> None:
+        _, state = oauth_login.begin_login()
+        session_id = oauth_login.complete_login("contract-code", state)
+        assert session_id
+        oauth_login.logout(session_id)
 
 
 class OrganizationGraphContract:

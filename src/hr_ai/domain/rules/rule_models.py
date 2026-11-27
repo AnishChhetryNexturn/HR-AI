@@ -2,13 +2,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class LeaveCategoryRule(BaseModel):
-    """Configuration for one leave category."""
+    """Configuration for one leave category, optionally deferring limits to the HRMS."""
 
     model_config = ConfigDict(frozen=True)
 
-    entitlement_days: float = Field(ge=0)
+    entitlement_days: float | None = Field(default=None, ge=0)
     allow_carryover: bool = False
     requires_documentation_after_days: float | None = Field(default=None, ge=0)
+    minimum_notice_days: int | None = Field(default=None, ge=0)
+    backdate_window_days: int | None = Field(default=None, ge=0)
+    max_days_per_month: float | None = Field(default=None, gt=0)
+    max_days_per_week: float | None = Field(default=None, gt=0)
+    max_days_per_year: float | None = Field(default=None, gt=0)
 
 
 class LeaveRules(BaseModel):

@@ -1,9 +1,9 @@
 environment: local
+conversation_history_limit: 8
 adapters:
   employee_repo: mock
   leave_repo: mock
   attendance_repo: mock
-  payroll_repo: mock
   policy_retriever: in_memory
   llm_provider: fake
   auditor: memory
@@ -12,16 +12,62 @@ adapters:
   checkpointer: memory
 auth:
   mock_employee_id: E1001
+  jwt_secret: ${HR_AI_JWT_SECRET:-}
 models:
   router:
-    provider: fake
-    name: ${HR_AI_ROUTER_MODEL:-local-router}
+    ollama: ${HR_AI_ROUTER_MODEL:-gemma3:1b}
+    gemini: ${HR_AI_ROUTER_GEMINI_MODEL:-gemini-3.5-flash-lite}
   answer:
-    provider: fake
-    name: ${HR_AI_ANSWER_MODEL:-local-answer}
+    ollama: ${HR_AI_ANSWER_MODEL:-gemma3:1b}
+    gemini: ${HR_AI_ANSWER_GEMINI_MODEL:-gemini-3.5-flash-lite}
   verifier:
-    provider: fake
-    name: ${HR_AI_VERIFIER_MODEL:-local-verifier}
+    ollama: ${HR_AI_VERIFIER_MODEL:-gemma3:1b}
+    gemini: ${HR_AI_VERIFIER_GEMINI_MODEL:-gemini-3.5-flash-lite}
+llm:
+  ollama_base_url: ${HR_AI_OLLAMA_BASE_URL:-http://localhost:11434}
+gemini:
+  api_key: ${HR_AI_GEMINI_API_KEY:-}
+zoho:
+  accounts_url: ${HR_AI_ZOHO_ACCOUNTS_URL:-https://accounts.zoho.in}
+  people_url: ${HR_AI_ZOHO_PEOPLE_URL:-https://people.zoho.in}
+  redirect_uri: ${HR_AI_ZOHO_REDIRECT_URI:-http://localhost:8000/auth/callback}
+  client_id: ${HR_AI_ZOHO_CLIENT_ID:-}
+  client_secret: ${HR_AI_ZOHO_CLIENT_SECRET:-}
+  oauth_state_ttl_seconds: 300
+  session_ttl_seconds: 28800
+  scopes: ${HR_AI_ZOHO_SCOPES:-AaaServer.profile.READ,ZOHOPEOPLE.forms.READ,ZOHOPEOPLE.forms.UPDATE,ZOHOPEOPLE.leave.READ,ZOHOPEOPLE.leave.CREATE,ZOHOPEOPLE.leave.UPDATE,ZOHOPEOPLE.attendance.ALL}
+  employee_fields:
+    employee_id: EmployeeID
+    email: EmailID
+    first_name: FirstName
+    last_name: LastName
+    department: Department
+    job_title: Designation
+    manager_id: Reporting_To
+    phone: Mobile
+    address: Permanent_Address
+    emergency_contact: Emergency_Contact
+  profile_update_fields:
+    phone: Mobile
+    address: Permanent_Address
+    emergency_contact: Emergency_Contact
+  # Zoho leave labels must match the names configured in the organization.
+  leave_type_names:
+    bereavement: Bereavement Leave
+    personal: Casual Leave
+    compensatory_off: Compensatory Off
+    annual: Earned Leave
+    optional_holiday: Optional Holiday
+  regularization_date_format: ${HR_AI_ZOHO_REGULARIZATION_DATE_FORMAT:-%d-%b-%Y}
+  attendance:
+    timezone: ${HR_AI_ORG_TIMEZONE:-Asia/Kolkata}
+    present_statuses:
+      - Present
+    unpaid_statuses:
+      - Absent
+    scheduled_statuses:
+      - Present
+      - Absent
 retrieval:
   minimum_score: 0.2
   result_limit: 4
@@ -29,7 +75,10 @@ features:
   welcome: true
   leave_eligibility: true
   leave_data: true
-  lop_analysis: true
+  leave_request: true
+  attendance_action: false
+  attendance_status: true
+  attendance_regularization: true
   profile_update: true
   policy_qa: true
   out_of_scope: true
@@ -41,5 +90,3 @@ logging:
     - \b(?:\+?\d[\d ()-]{7,}\d)\b
 database:
   url: ${HR_AI_DATABASE_URL:-postgresql://hr_ai:hr_ai@localhost:5432/hr_ai}
-payroll:
-  default_period: "2026-10"

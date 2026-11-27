@@ -9,3 +9,9 @@ router = APIRouter()
 def health() -> HealthResponse:
     """Return liveness status."""
     return HealthResponse(status="ok")
+
+
+@router.get("/ready", response_model=HealthResponse)
+def ready() -> HealthResponse:
+    """Return readiness status."""
+    return HealthResponse(status="ready")

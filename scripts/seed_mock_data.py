@@ -7,7 +7,6 @@ from pathlib import Path
 from hr_ai.domain.entities.attendance import AttendanceRecord
 from hr_ai.domain.entities.employee import Employee
 from hr_ai.domain.entities.leave import LeaveBalance, LeaveRequest
-from hr_ai.domain.entities.payslip import Payslip
 
 logger = logging.getLogger(__name__)
 MOCK_DATA = (
@@ -27,7 +26,6 @@ def main() -> None:
     AttendanceRecord.model_validate(
         json.loads((MOCK_DATA / "attendance.json").read_text(encoding="utf-8"))
     )
-    Payslip.model_validate(json.loads((MOCK_DATA / "payroll.json").read_text(encoding="utf-8")))
     logger.info("Mock seed data validated.")
 
 
