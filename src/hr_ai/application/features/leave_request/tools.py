@@ -38,7 +38,16 @@ _DATE_PATTERN = re.compile(
 _MONTH_RANGE_PATTERN = re.compile(
     r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
     r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-    r"\s+(\d{1,2})\s*(?:to|through|till|[-â€“â€”])\s*(\d{1,2})(?:,?\s+(\d{4}))?\b",
+    r"\s+(\d{1,2})(?:st|nd|rd|th)?\s*(?:to|through|till|[-â€“â€”])\s*"
+    r"(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b",
+    re.IGNORECASE,
+)
+_DAY_MONTH_RANGE_PATTERN = re.compile(
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s*(?:to|through|till|[-â€“â€”])\s*"
+    r"(\d{1,2})(?:st|nd|rd|th)?\s+"
+    r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"(?:,?\s+(\d{4}))?\b",
     re.IGNORECASE,
 )
 
