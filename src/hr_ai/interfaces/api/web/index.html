@@ -120,6 +120,10 @@
       .chat-top { display: flex; align-items: center; gap: 10px; padding: 16px 19px; border-bottom: 1px solid var(--line); }
       .chat-top .assistant-orb { width: 33px; height: 33px; }
       .chat-top-title { font-size: 12px; font-weight: 750; }
+      .chat-restart { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; flex-shrink: 0; }
+      .chat-restart svg { width: 13px; height: 13px; }
+      .chat-restart:hover:not(:disabled) { color: var(--green-dark); background: var(--green-soft); }
+      .chat-restart:disabled { opacity: .55; cursor: wait; }
       .chat-top-sub { margin-top: 3px; color: var(--muted); font-size: 10px; }
       .chat-log { display: flex; flex: 1; flex-direction: column; gap: 13px; padding: 20px; overflow: auto; }
       .message { max-width: min(82%, 500px); padding: 11px 13px; border-radius: 13px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -127,6 +131,20 @@
       .message.regularization-message { width: 100%; max-width: 100%; white-space: normal; }
       .regularization-message .regularization-dates { max-height: 360px; overflow: auto; }
       .message.user { align-self: flex-end; border-top-right-radius: 4px; color: white; background: var(--green); }
+      .message.assistant ul { margin: 0 0 10px; padding-inline-start: 20px; white-space: normal; }
+      .message.assistant li + li { margin-top: 4px; }
+      .message.assistant strong { color: var(--ink); font-weight: 750; }
+      .thinking-indicator { display: inline-flex; align-items: center; gap: 5px; min-height: 18px; }
+      .thinking-indicator span { width: 6px; height: 6px; border-radius: 50%; background: var(--green); opacity: .45; animation: thinking-pulse 1.2s ease-in-out infinite; }
+      .thinking-indicator span:nth-child(2) { animation-delay: .15s; }
+      .thinking-indicator span:nth-child(3) { animation-delay: .3s; }
+      @keyframes thinking-pulse {
+        0%, 70%, 100% { opacity: .45; transform: translateY(0); }
+        35% { opacity: 1; transform: translateY(-3px); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .thinking-indicator span { animation: none; }
+      }
       .message-note { margin-top: 8px; color: #758179; font-size: 10px; }
       .chat-suggestions { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 18px 12px; }
       .suggestion { padding: 7px 10px; border: 1px solid var(--line); border-radius: 20px; color: #5f6b64; background: white; font-size: 10px; }
@@ -246,7 +264,7 @@
       </main>
     </div>
     <script>
-      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, dailyEntries: [], authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null };
+      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, dailyEntries: [], authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
         days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -254,7 +272,7 @@
       };
       const threadKey = "hr-ai-demo-thread";
       const historyKey = "hr-ai-demo-history";
-      const threadId = localStorage.getItem(threadKey) || makeId();
+      let threadId = localStorage.getItem(threadKey) || makeId();
       localStorage.setItem(threadKey, threadId);
       let chatHistory = readHistory();
 
@@ -265,6 +283,21 @@
         try { return JSON.parse(localStorage.getItem(historyKey) || "[]"); } catch { return []; }
       }
       function saveHistory() { localStorage.setItem(historyKey, JSON.stringify(chatHistory.slice(-40))); }
+      function restartChat() {
+        if (state.busy || (!chatHistory.length && !state.regularizationChatBox)) return;
+        if (!window.confirm("Start a new chat? This clears the conversation from this browser.")) return;
+        threadId = makeId();
+        localStorage.setItem(threadKey, threadId);
+        localStorage.removeItem(historyKey);
+        chatHistory = [];
+        state.regularizationChatBox = null;
+        renderPage();
+        document.getElementById("chat-input")?.focus();
+      }
+      function updateRestartChatButton() {
+        const button = document.getElementById("restart-chat");
+        if (button) button.disabled = state.busy || (!chatHistory.length && !state.regularizationChatBox);
+      }
       async function api(path, options = {}) {
         const response = await fetch(path, { headers: { "Content-Type": "application/json", ...(options.headers || {}) }, ...options });
         if (!response.ok) {
@@ -278,6 +311,13 @@
       }
       function safe(value) {
         return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+      }
+      function formatAssistantMessage(value) {
+        const formatted = safe(value).replace(/\*\*([^*\r\n]+)\*\*/g, "<strong>$1</strong>");
+        return formatted.replace(/(?:^- [^\r\n]+(?:\r?\n|$))+/gm, (block) => {
+          const items = block.trimEnd().split(/\r?\n/).map((line) => `<li>${line.slice(2)}</li>`);
+          return `<ul>${items.join("")}</ul>`;
+        });
       }
       function initials(name) { return (name || "HR").split(/\s+/).slice(0, 2).map((part) => part[0] || "").join("").toUpperCase(); }
       function showNotice(message, error = false) {
@@ -671,11 +711,9 @@
       function renderAttendance() {
         const record = state.attendance || {};
         const ratio = record.scheduled_days ? Math.round((record.present_days / record.scheduled_days) * 100) : 0;
-        const openEntries = state.dailyEntries.filter((entry) => entry.check_in && !entry.check_out);
         const punches = state.dailyEntries.map((entry) => `<div class="request-row"><div><div class="request-type">${safe(entry.attendance_date)}</div><div class="request-dates">Check in: ${safe(entry.check_in ? new Date(entry.check_in).toLocaleTimeString() : "—")} · Check out: ${safe(entry.check_out ? new Date(entry.check_out).toLocaleTimeString() : "—")}</div></div><span class="status-tag">${entry.check_in && !entry.check_out ? "On shift" : "Recorded"}</span></div>`).join("") || '<div class="empty">No punches recorded today.</div>';
-        return `${pageHeading("Time & attendance", "Attendance", "Review today's punches and check in or out using your current location.")}
-          <article class="card">${cardHead("Today's attendance", "Your browser will ask for your location before a confirmed punch is sent.")}
-            <div class="punch-actions"><button class="action-button" data-punch="check-in" ${openEntries.length ? "disabled" : ""}>Check in</button><button class="action-button secondary" data-punch="check-out" ${openEntries.length !== 1 ? "disabled" : ""}>Check out</button></div>
+        return `${pageHeading("Time & attendance", "Attendance", "Review today's recorded punches and your attendance summary.")}
+          <article class="card">${cardHead("Today's attendance")}
             <div class="request-list" style="margin-top:16px">${punches}</div>
           </article>
           <article class="card recent-card">${cardHead("Attendance summary", record.period_start && record.period_end ? `${safe(record.period_start)} to ${safe(record.period_end)}` : "Current month", '<span class="pill">Summary</span>')}
@@ -683,14 +721,28 @@
             <div style="margin-top:22px"><div class="leave-row-head"><span>Attendance rate</span><span>${record.scheduled_days ? `${ratio}%` : "—"}</span></div><div class="progress" style="height:9px"><span style="width:${ratio}%"></span></div></div>
           </article>`;
       }
+      let welcomeRequest;
+      function loadChatWelcome() {
+        if (state.chatWelcome || welcomeRequest || chatHistory.length) return;
+        welcomeRequest = api("/chat/welcome").then(({ response }) => {
+          state.chatWelcome = response;
+          const welcome = document.querySelector("[data-chat-welcome]");
+          if (welcome) welcome.innerHTML = formatAssistantMessage(response);
+        }).catch(() => {
+          // Keep the local greeting when the welcome endpoint is unavailable.
+        }).finally(() => { welcomeRequest = null; });
+      }
       function renderChat() {
-        const chatMessages = chatHistory.length ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${safe(item.text)}${item.citations?.length ? `<div class="message-note">Sources: ${item.citations.map(safe).join(", ")}</div>` : ""}</div>`).join("") : `<div class="message assistant">Hi ${safe((state.profile?.name || "there").split(" ")[0])}! I can answer policy questions, check leave balances, help submit leave requests, update your profile with your confirmation, and help with check-in or check-out using your location. What would you like to do?</div>`;
+        const chatMessages = chatHistory.length ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${item.role === "assistant" ? formatAssistantMessage(item.text) : safe(item.text)}${item.citations?.length ? `<div class="message-note">Sources: ${item.citations.map(safe).join(", ")}</div>` : ""}</div>`).join("") : `<div class="message assistant" data-chat-welcome>${state.chatWelcome
+          ? formatAssistantMessage(state.chatWelcome)
+          : `Hi, <strong>${safe(state.profile?.name?.trim().split(/\s+/)[0] || "there")}</strong>! Ask an HR question or choose a suggestion below to get started.`}</div>`;
         return `${pageHeading("Here to help", "AI Assistant", "Ask a question in plain language. Profile changes will always ask for your confirmation first.")}
-          <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">People Assistant</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> ${state.authRequired ? "Connected · Zoho People" : "Available · Demo mode"}</div></div></div>
+          <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">People Assistant</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> ${state.authRequired ? "Connected · Zoho People" : "Available · Demo mode"}</div></div>
+            <button class="logout-button chat-restart" id="restart-chat" type="button"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Restart chat</button></div>
             <div class="chat-log" id="chat-log">${chatMessages}</div>
-            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="What is the medical leave policy?">Medical leave policy</button><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Apply my leave">Apply for leave</button><button type="button" class="suggestion" data-prompt="Check me in">Check in</button><button type="button" class="suggestion" data-prompt="Check me out">Check out</button>${state.authRequired ? '<button type="button" class="suggestion" data-prompt="Apply for regularization">Regularization</button>' : ""}</div>
+            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Apply my leave">Apply for leave</button><button type="button" class="suggestion" data-prompt="Show my attendance status">Attendance status</button>${state.authRequired ? '<button type="button" class="suggestion" data-prompt="Apply for regularization">Regularization</button>' : ""}</div>
             <form class="chat-form" id="chat-form"><input id="chat-input" autocomplete="off" placeholder="Ask your HR assistant…" aria-label="Message"><button class="send-button" id="send-button" aria-label="Send message"><svg viewBox="0 0 24 24" fill="none"><path d="m4 4 16 8-16 8 3-8-3-8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></form></section>
-            <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="What is the medical leave policy?">What is the medical leave policy?</button><button type="button" class="prompt-item" data-prompt="How much annual leave do I have?">How much annual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button></div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
+            <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="How much annual leave do I have?">How much annual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button></div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
       }
       function renderPage() {
         const content = document.getElementById("content");
@@ -703,8 +755,11 @@
         if (state.page === "assistant") {
           const log = document.getElementById("chat-log");
           if (state.regularizationChatBox) log.append(state.regularizationChatBox);
-          log.scrollTop = log.scrollHeight;
+          if (chatHistory.length) log.scrollTop = log.scrollHeight;
+          loadChatWelcome();
           updateChatRegularizationControls();
+          updateRestartChatButton();
+          document.getElementById("restart-chat").addEventListener("click", restartChat);
           document.getElementById("chat-form").addEventListener("submit", (event) => {
             event.preventDefault();
             const input = document.getElementById("chat-input");
@@ -780,9 +835,6 @@
         if (regularizationForm && !state.regularizationChatBox?.contains(regularizationForm)) {
           bindRegularization(regularizationForm);
         }
-        content.querySelectorAll("[data-punch]").forEach((button) => {
-          button.addEventListener("click", () => submitPunch(button.dataset.punch, button));
-        });
         content.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => changePage(button.dataset.go)));
       }
       function updateHeader() {
@@ -857,14 +909,22 @@
         cancel.className = "action-button secondary";
         cancel.textContent = "Cancel";
         box.append(cancel);
-        bindRegularization(box.querySelector("form"), (payload) =>
+        const form = box.querySelector("form");
+        bindRegularization(form, (payload) =>
           resumeChat({ ...payload, approved: true }, box, interrupt));
+        if (interrupt.draft) {
+          const { worked_date, reason, missing_time } = interrupt.draft;
+          form.elements.worked_date.value = worked_date;
+          form.elements.reason.value = reason;
+          form.elements.missing_time.value = missing_time;
+        }
         cancel.addEventListener("click", () => resumeChat({ approved: false }, box, interrupt));
         state.regularizationChatBox = box;
         const log = document.getElementById("chat-log");
         log.append(box);
         log.scrollTop = log.scrollHeight;
         updateChatRegularizationControls();
+        if (interrupt.draft) form.requestSubmit();
       }
       function addConfirmation(interrupt) {
         if (interrupt.kind === "regularization_confirmation") {
@@ -893,10 +953,6 @@
           message.textContent = `Submit ${interrupt.leave_type} for ${interrupt.requested_days} day(s)?\nAvailable: ${interrupt.available_days} day(s)\n${selectedDays}`;
           approvalText = "Submit leave request";
           resumePayload.expected_days = interrupt.days || [];
-        } else if (interrupt.kind === "attendance_confirmation") {
-          const action = interrupt.punch_type === "check_in" ? "check in" : "check out";
-          message.textContent = `Confirm ${action}? Your browser will request your current location and send it with the attendance punch.`;
-          approvalText = `Confirm ${action} and share location`;
         } else {
           message.textContent = "Review and confirm this requested change.";
         }
@@ -915,22 +971,11 @@
       async function resumeChat(payload, confirmationBox, interrupt) {
         if (state.busy) return;
         state.busy = true;
+        updateRestartChatButton();
         let resumeRequested = false;
         const isRegularization = interrupt.kind === "regularization_confirmation";
         confirmationBox.querySelectorAll("button").forEach((button) => { button.disabled = true; });
         try {
-          if (payload.approved && interrupt.kind === "attendance_confirmation") {
-            if (!navigator.geolocation) throw new Error("This browser does not support location access.");
-            const position = await new Promise((resolve, reject) => {
-              navigator.geolocation.getCurrentPosition(resolve, reject, {
-                enableHighAccuracy: true,
-                maximumAge: 0,
-                timeout: 15000
-              });
-            });
-            const { latitude, longitude, accuracy, altitude } = position.coords;
-            payload.location = { latitude, longitude, accuracy, altitude };
-          }
           resumeRequested = true;
           const result = await api("/chat", { method: "POST", body: JSON.stringify({ thread_id: threadId, resume_payload: payload }) });
           resumeRequested = false;
@@ -939,7 +984,7 @@
           appendMessage("assistant", result.response || (payload.approved ? "Update confirmed." : "Update cancelled."));
           if (isRegularization) return;
           showNotice(payload.approved ? "Confirmed action completed." : "No changes made.");
-          if (interrupt.kind === "leave_request_confirmation" || interrupt.kind === "attendance_confirmation") {
+          if (interrupt.kind === "leave_request_confirmation") {
             await refreshHrData();
           } else {
             await refreshProfile();
@@ -949,8 +994,7 @@
             confirmationBox.remove();
             if (isRegularization) state.regularizationChatBox = null;
             const actionConfirmation = isRegularization
-              || interrupt.kind === "leave_request_confirmation"
-              || interrupt.kind === "attendance_confirmation";
+              || interrupt.kind === "leave_request_confirmation";
             const hasActionableStatus = [400, 401, 403, 409, 422].includes(error.status);
             const detail = actionConfirmation && !hasActionableStatus
               ? `${error.message} Check Zoho People before retrying.`
@@ -960,7 +1004,10 @@
             confirmationBox.querySelectorAll("button").forEach((button) => { button.disabled = false; });
           }
           showNotice(error.message, true);
-        } finally { state.busy = false; }
+        } finally {
+          state.busy = false;
+          updateRestartChatButton();
+        }
       }
       async function refreshProfile() {
         try { state.profile = await api("/me"); updateHeader(); }
@@ -974,40 +1021,6 @@
         updateHeader();
         renderPage();
       }
-      async function submitPunch(action, button) {
-        if (!navigator.geolocation) {
-          showNotice("This browser does not support location access.", true);
-          return;
-        }
-        button.disabled = true;
-        try {
-          const position = await new Promise((resolve, reject) => {
-            navigator.geolocation.getCurrentPosition(resolve, reject, {
-              enableHighAccuracy: true,
-              maximumAge: 0,
-              timeout: 15000
-            });
-          });
-          const { latitude, longitude, accuracy, altitude } = position.coords;
-          const actionLabel = action === "check-in" ? "check in" : "check out";
-          if (!window.confirm(`Submit ${actionLabel} to Zoho People with your current location (${latitude.toFixed(5)}, ${longitude.toFixed(5)})?`)) {
-            button.disabled = false;
-            return;
-          }
-          await api(`/attendance/${action}`, {
-            method: "POST",
-            body: JSON.stringify({
-              confirmed: true,
-              location: { latitude, longitude, accuracy, altitude }
-            })
-          });
-          await refreshHrData();
-          showNotice(`Attendance ${actionLabel} submitted and verified.`);
-        } catch (error) {
-          button.disabled = false;
-          showNotice(error.message || "Location could not be obtained.", true);
-        }
-      }
       async function sendMessage(rawMessage) {
         const message = String(rawMessage || "").trim();
         if (!message || state.busy || state.regularizationChatBox) return;
@@ -1019,8 +1032,14 @@
         if (button) button.disabled = true;
         const waiting = document.createElement("div");
         waiting.className = "message assistant";
-        waiting.textContent = "Thinking…";
-        document.getElementById("chat-log")?.append(waiting);
+        waiting.setAttribute("role", "status");
+        waiting.setAttribute("aria-label", "Assistant is thinking");
+        waiting.innerHTML = '<span class="thinking-indicator" aria-hidden="true"><span></span><span></span><span></span></span>';
+        const log = document.getElementById("chat-log");
+        if (log) {
+          log.append(waiting);
+          log.scrollTop = log.scrollHeight;
+        }
         try {
           const result = await api("/chat", { method: "POST", body: JSON.stringify({ thread_id: threadId, message }) });
           waiting.remove();
@@ -1039,6 +1058,7 @@
           showNotice(error.message, true);
         } finally {
           state.busy = false;
+          updateRestartChatButton();
           const currentInput = document.getElementById("chat-input");
           const currentButton = document.getElementById("send-button");
           if (currentInput) currentInput.focus();

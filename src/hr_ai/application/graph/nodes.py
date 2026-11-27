@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from hr_ai.application.graph.router import route_intent
@@ -5,17 +6,30 @@ from hr_ai.application.graph.state import GraphState
 from hr_ai.application.registry import FeatureRegistry, feature_package_path
 from hr_ai.application.runtime import RuntimeServices
 
+_GREETING = re.compile(
+    r"^\s*(good morning|good afternoon|good evening|(?:hi|hello|hey)(?: there)?)\b",
+    re.IGNORECASE,
+)
+
 
 def load_employee_context(state: GraphState, services: RuntimeServices) -> dict[str, Any]:
     """Load verified employee context and clear per-turn outputs without clearing history."""
     employee = services.employee_repo.get_employee(state["employee_id"])
+    original = state["message"]
+    greeting = _GREETING.match(original)
+    request = original[greeting.end() :].lstrip(" ,.!?:;\u2013\u2014-\t\r\n") if greeting else ""
     return {
         "employee": employee,
+        "original_message": original,
+        "message": request or original,
+        "greeting": f"{greeting.group(1).capitalize()}!" if greeting and request else "",
         "intent": "",
         "response": "",
         "citations": [],
         "grounding_passed": False,
         "pending_changes": {},
+        "previous_request_history": state.get("request_history", ""),
+        "request_history": "",
     }
 
 
@@ -27,16 +41,20 @@ def grounding_guardrail(state: GraphState) -> dict[str, bool | str]:
     return {"grounding_passed": True}
 
 
-def response_formatter(state: GraphState) -> dict[str, list[dict[str, str]]]:
+def response_formatter(state: GraphState) -> dict[str, Any]:
     """Append the assistant response to persisted conversation history."""
+    greeting = state.get("greeting", "")
+    response = state.get("response", "")
+    if greeting and state.get("intent") != "welcome":
+        response = f"{greeting} {response}"
     conversation = list(state.get("conversation", []))
     conversation.extend(
         [
-            {"role": "user", "content": state.get("message", "")},
-            {"role": "assistant", "content": state.get("response", "")},
+            {"role": "user", "content": state.get("original_message", state.get("message", ""))},
+            {"role": "assistant", "content": response},
         ]
     )
-    return {"conversation": conversation}
+    return {"conversation": conversation, "response": response}
 
 
 def out_of_scope(state: GraphState, services: RuntimeServices) -> dict[str, str]:

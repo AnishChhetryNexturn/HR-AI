@@ -1,20 +1,20 @@
 from calendar import monthrange
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
+# from typing import Literal
+# from hr_ai.application.features.attendance_action.tools import record_attendance_punch
+# from hr_ai.interfaces.api.schemas import AttendancePunchRequest
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from hr_ai.application.attendance import current_attendance_time
 from hr_ai.application.attendance_regularization import (
     RegularizationConfirmation,
     RegularizationRangeConfirmation,
     RegularizationRangeDraft,
     prepare_correction,
     prepare_range,
-)
-from hr_ai.application.features.attendance_action.tools import (
-    current_attendance_time,
-    record_attendance_punch,
 )
 from hr_ai.application.features.leave_request.tools import (
     prepare_leave_request,
@@ -35,7 +35,6 @@ from hr_ai.domain.errors import ConflictError, NotFoundError
 from hr_ai.domain.ports.attendance_repo import RegularizationRepository
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import (
-    AttendancePunchRequest,
     LeaveBalanceResponse,
     LeavePreviewResponse,
     LeaveSubmissionRequest,
@@ -378,49 +377,49 @@ def submit_regularization_range(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def _submit_attendance_punch(
-    punch_type: Literal["check_in", "check_out"],
-    body: AttendancePunchRequest,
-    request: Request,
-    credentials: HTTPAuthorizationCredentials | None,
-) -> AttendanceEntry:
-    if body.confirmed is not True:
-        raise HTTPException(status_code=400, detail="Explicit confirmation is required")
-    container = get_container(request)
-    employee_id = _employee_id(request, credentials)
-    punch_time = _attendance_now(request)
-    try:
-        entry = record_attendance_punch(
-            container,
-            employee_id,
-            punch_type,
-            body.location,
-            punch_time,
-        )
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return entry
+# def _submit_attendance_punch(
+#     punch_type: Literal["check_in", "check_out"],
+#     body: AttendancePunchRequest,
+#     request: Request,
+#     credentials: HTTPAuthorizationCredentials | None,
+# ) -> AttendanceEntry:
+#     if body.confirmed is not True:
+#         raise HTTPException(status_code=400, detail="Explicit confirmation is required")
+#     container = get_container(request)
+#     employee_id = _employee_id(request, credentials)
+#     punch_time = _attendance_now(request)
+#     try:
+#         entry = record_attendance_punch(
+#             container,
+#             employee_id,
+#             punch_type,
+#             body.location,
+#             punch_time,
+#         )
+#     except NotFoundError as exc:
+#         raise HTTPException(status_code=404, detail=str(exc)) from exc
+#     except ConflictError as exc:
+#         raise HTTPException(status_code=409, detail=str(exc)) from exc
+#     except ValueError as exc:
+#         raise HTTPException(status_code=409, detail=str(exc)) from exc
+#     return entry
 
 
-@router.post("/attendance/check-in", response_model=AttendanceEntry)
-def check_in(
-    body: AttendancePunchRequest,
-    request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> AttendanceEntry:
-    """Submit and verify a confirmed Zoho People check-in."""
-    return _submit_attendance_punch("check_in", body, request, credentials)
+# @router.post("/attendance/check-in", response_model=AttendanceEntry)
+# def check_in(
+#     body: AttendancePunchRequest,
+#     request: Request,
+#     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+# ) -> AttendanceEntry:
+#     """Submit and verify a confirmed Zoho People check-in."""
+#     return _submit_attendance_punch("check_in", body, request, credentials)
 
 
-@router.post("/attendance/check-out", response_model=AttendanceEntry)
-def check_out(
-    body: AttendancePunchRequest,
-    request: Request,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> AttendanceEntry:
-    """Submit and verify a confirmed Zoho People check-out."""
-    return _submit_attendance_punch("check_out", body, request, credentials)
+# @router.post("/attendance/check-out", response_model=AttendanceEntry)
+# def check_out(
+#     body: AttendancePunchRequest,
+#     request: Request,
+#     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+# ) -> AttendanceEntry:
+#     """Submit and verify a confirmed Zoho People check-out."""
+#     return _submit_attendance_punch("check_out", body, request, credentials)

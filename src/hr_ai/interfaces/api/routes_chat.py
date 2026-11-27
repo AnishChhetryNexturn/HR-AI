@@ -4,11 +4,24 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langgraph.types import Command
 
+from hr_ai.application.features.welcome.tools import welcome_message
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import ChatRequest, ChatResponse
 
 router = APIRouter()
 bearer = HTTPBearer(auto_error=False)
+
+
+@router.get("/chat/welcome")
+def chat_welcome(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> dict[str, str]:
+    """Show the personalized welcome without adding a conversation turn."""
+    container = get_container(request)
+    employee_id = authenticate_employee(container, credentials, request)
+    employee = container.employee_repo.get_employee(employee_id)
+    return {"response": welcome_message(container, employee.name)}
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -37,10 +50,20 @@ def chat(
         )
     snapshot = graph.get_state(config)
     interrupts = [item.value for task in snapshot.tasks for item in task.interrupts]
+    response = result.get("response")
+    greeting = result.get("greeting", "")
+    if body.resume_payload is None and interrupts:
+        intro = next(
+            (item["intro"] for item in interrupts if isinstance(item, dict) and item.get("intro")),
+            "",
+        )
+        response = " ".join(part for part in (greeting, intro) if part) or response
+    elif greeting and body.resume_payload is not None and response:
+        response = response.removeprefix(f"{greeting} ")
     return ChatResponse(
         thread_id=body.thread_id,
         intent=result.get("intent"),
-        response=result.get("response"),
+        response=response,
         citations=result.get("citations", []),
         interrupts=interrupts,
     )

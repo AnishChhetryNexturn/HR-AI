@@ -1,18 +1,15 @@
 import json
-from datetime import date, datetime, timedelta
+from datetime import date
 from urllib.parse import parse_qs
-from zoneinfo import ZoneInfo
 
 import httpx
 
-from hr_ai.domain.entities.attendance import AttendanceLocation
 from hr_ai.domain.entities.leave import (
     HalfDaySession,
     LeaveDay,
     LeaveDuration,
     LeaveRequest,
 )
-from hr_ai.infrastructure.hrms.zoho_people.attendance import ZohoAttendanceRepository
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 from hr_ai.infrastructure.hrms.zoho_people.leave import ZohoLeaveRepository
 
@@ -154,58 +151,4 @@ def test_zoho_leave_submission_serializes_and_verifies_half_day_session() -> Non
 
     assert saved_days == {"01-Dec-2026": {"leave_count": 0.5, "session": 2}}
     assert result.days == [day]
-    http_client.close()
-
-
-def test_zoho_attendance_punches_are_sent_and_verified() -> None:
-    records: list[dict[str, object]] = []
-    posted: list[dict[str, list[str]]] = []
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/api/v3/attendance/entries"):
-            return httpx.Response(200, json={"status": "success", "data": records})
-        if request.url.path.endswith("/people/api/attendance"):
-            data = parse_qs(request.content.decode())
-            posted.append(data)
-            punch_key = "punch_in" if "checkIn" in data else "punch_out"
-            timestamp_key = "checkIn" if punch_key == "punch_in" else "checkOut"
-            raw = datetime.strptime(data[timestamp_key][0], "%d/%m/%Y %H:%M:%S")
-            if timestamp_key == "checkIn":
-                raw += timedelta(minutes=1)
-            formatted = raw.strftime("%d-%b-%Y %I:%M %p")
-            if not records:
-                records.append(
-                    {
-                        "entry_id": "entry-1",
-                        "origin_day": raw.strftime("%d-%b-%Y"),
-                        "employee": {"zoho_id": "zoho-record-1"},
-                        "punch_in": {"punch": formatted},
-                        "punch_out": {},
-                    }
-                )
-            else:
-                records[0][punch_key] = {"punch": formatted}
-            return httpx.Response(200, json=[])
-        raise AssertionError(f"Unexpected Zoho endpoint {request.url.path}")
-
-    http_client = httpx.Client(transport=httpx.MockTransport(respond))
-    repository = ZohoAttendanceRepository(
-        ZohoPeopleClient(TokenProvider(), "https://people.zoho.in", http_client),
-        {"Present"},
-        {"Absent"},
-        {"Present", "Absent"},
-    )
-    location = AttendanceLocation(latitude=25.5, longitude=85.1, accuracy=8)
-    check_in_time = datetime(2026, 11, 25, 9, 30, 45, tzinfo=ZoneInfo("Asia/Kolkata"))
-    check_out_time = datetime(2026, 11, 25, 17, 0, 10, tzinfo=ZoneInfo("Asia/Kolkata"))
-
-    checked_in = repository.record_punch("E1001", "check_in", check_in_time, location)
-    checked_out = repository.record_punch("E1001", "check_out", check_out_time, location)
-
-    assert checked_in.check_in == datetime(2026, 11, 25, 9, 31)
-    assert checked_out.check_out == datetime(2026, 11, 25, 17, 0)
-    assert posted[0]["latitude"] == ["25.5"]
-    assert posted[0]["longitude"] == ["85.1"]
-    assert posted[0]["checkIn"] == ["25/11/2026 09:30:45"]
-    assert posted[1]["checkOut"] == ["25/11/2026 17:00:10"]
     http_client.close()

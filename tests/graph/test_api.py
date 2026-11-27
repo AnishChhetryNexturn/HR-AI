@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from hr_ai.container import build_container
 from hr_ai.domain.entities.attendance import AttendanceEntry
+from hr_ai.domain.entities.leave import LeaveRequest
 from hr_ai.domain.entities.regularization import RegularizationRequest
 from hr_ai.domain.errors import ConflictError, IntegrationError
 from hr_ai.infrastructure.auth.mock_oauth_login import MockOAuthLogin
@@ -333,29 +334,14 @@ def test_leave_submission_requires_reconfirmation_when_holiday_calendar_changes(
     assert "calendar changed" in submitted.json()["detail"]
 
 
-def test_employee_can_check_in_and_out_through_the_web_api() -> None:
+def test_attendance_read_routes_remain_available_with_punch_writes_disabled() -> None:
     client = TestClient(create_app(build_container()))
-    location = {"latitude": 25.5941, "longitude": 85.1376, "accuracy": 10}
-    confirmed = {"confirmed": True, "location": location}
-
     assert client.get("/attendance/today").json() == []
-    assert (
-        client.post(
-            "/attendance/check-in",
-            json={"confirmed": False, "location": location},
-        ).status_code
-        == 400
-    )
-
-    check_in = client.post("/attendance/check-in", json=confirmed)
-    assert check_in.status_code == 200
-    assert check_in.json()["check_in"] is not None
-    assert client.post("/attendance/check-in", json=confirmed).status_code == 409
-
-    check_out = client.post("/attendance/check-out", json=confirmed)
-    assert check_out.status_code == 200
-    assert check_out.json()["check_out"] is not None
-    assert client.post("/attendance/check-out", json=confirmed).status_code == 409
+    assert client.get("/attendance").status_code == 200
+    routes = client.get("/openapi.json").json()["paths"]
+    assert "/attendance/check-in" not in routes
+    assert "/attendance/check-out" not in routes
+    assert "/attendance/regularization" in routes
 
 
 def test_regularization_preview_and_confirm_require_unchanged_attendance() -> None:
@@ -477,9 +463,17 @@ def test_chat_regularization_previews_and_confirms_before_writing() -> None:
     with TestClient(create_app(replace(build_container(), attendance_repo=repository))) as client:
         for mode in ("day", "range", "cancel"):
             thread = {"thread_id": f"regularization-{mode}"}
-            start = client.post("/chat", json={**thread, "message": "Apply for regularization"})
+            message = (
+                "can you apply regularization for me"
+                if mode == "day"
+                else "Apply for regularization"
+            )
+            start = client.post("/chat", json={**thread, "message": message})
             assert start.status_code == 200
-            assert start.json()["interrupts"] == [{"kind": "regularization_confirmation"}]
+            assert start.json()["interrupts"][0]["kind"] == "regularization_confirmation"
+            if mode == "day":
+                assert start.json()["response"].startswith("Yes, I can help")
+
             if mode == "cancel":
                 payload = {"approved": False}
             elif mode == "day":
@@ -503,9 +497,185 @@ def test_chat_regularization_previews_and_confirms_before_writing() -> None:
                 assert "No regularization request was submitted" in response.json()["response"]
                 repository.submit_regularization.assert_not_called()
             else:
-                assert "123 was submitted and verified" in response.json()["response"]
+                assert "**123** was submitted and verified" in response.json()["response"]
                 args, kwargs = repository.submit_regularization.call_args
                 assert args[0] == "E1001"
                 assert args[1][0].check_out == time(17)
                 assert (kwargs["window"] is None) == (mode == "day")
                 repository.submit_regularization.reset_mock()
+
+
+def test_chat_regularization_remembers_date_and_clarifies_ambiguous_time() -> None:
+    repository = Mock()
+    repository.submit_regularization = Mock()
+    thread = {"thread_id": "regularization-follow-up"}
+    with TestClient(create_app(replace(build_container(), attendance_repo=repository))) as client:
+        for message, expected in (
+            ("I forgot to check out", "Which date"),
+            ("2025-01-06", "actual check-out time"),
+            ("5:30", "AM or PM"),
+        ):
+            response = client.post("/chat", json={**thread, "message": message})
+            assert response.status_code == 200
+            assert expected in response.json()["response"]
+            assert response.json()["interrupts"] == []
+        result = client.post("/chat", json={**thread, "message": "PM"}).json()
+        assert result["interrupts"] == [
+            {
+                "kind": "regularization_confirmation",
+                "draft": {
+                    "worked_date": "2025-01-06",
+                    "reason": "Forgot to check-out",
+                    "missing_time": "17:30",
+                },
+            }
+        ]
+        repository.submit_regularization.assert_not_called()
+
+
+def test_greeting_keeps_hr_request_and_confirmation_flow() -> None:
+    with TestClient(create_app(build_container())) as client:
+        for message in ("Hi, check my leave", "hi show me my leave balance"):
+            result = client.post(
+                "/chat", json={"thread_id": "greeting-balance", "message": message}
+            ).json()
+            assert result["intent"] == "leave_data"
+            assert result["response"].startswith("Hi! **Your leave balances:**")
+        thread = {"thread_id": "greeting-confirmation"}
+        result = client.post(
+            "/chat", json={**thread, "message": "Hello! Update my phone to +1-555-0155"}
+        ).json()
+        assert result["response"] == "Hello!"
+        assert result["interrupts"][0]["kind"] == "profile_update_confirmation"
+        cancelled = client.post("/chat", json={**thread, "resume_payload": {"approved": False}})
+        assert cancelled.json()["response"] == "The profile update was not applied."
+
+
+def test_empty_chat_welcome_matches_greeting_reply() -> None:
+    with TestClient(create_app(build_container())) as client:
+        welcome = client.get("/chat/welcome")
+        assert welcome.status_code == 200
+        response = client.post("/chat", json={"thread_id": "empty-chat-welcome", "message": "Hi"})
+        assert response.status_code == 200
+        assert welcome.json()["response"] == response.json()["response"]
+
+
+def test_chat_attendance_status_reads_latest_punch_without_confirmation() -> None:
+    repository = Mock()
+
+    def entries(employee_id, day, _end):
+        assert employee_id == "E1001"
+        return [
+            AttendanceEntry(
+                employee_id=employee_id,
+                attendance_date=day,
+                check_in=datetime.combine(day, time(9)),
+                check_out=datetime.combine(day, time(12)),
+            ),
+            AttendanceEntry(
+                employee_id=employee_id,
+                attendance_date=day,
+                check_in=datetime.combine(day, time(13)),
+            ),
+        ]
+
+    repository.get_entries.side_effect = entries
+    with TestClient(create_app(replace(build_container(), attendance_repo=repository))) as client:
+        body = {"thread_id": "attendance-status", "message": "Am I checked in?"}
+        result = client.post("/chat", json=body).json()
+        assert result["intent"] == "attendance_status"
+        assert result["response"].startswith("Yes, you're **checked in**")
+        assert "**13:00**" in result["response"]
+        assert result["interrupts"] == []
+        repository.get_entries.side_effect = lambda *args: entries(*args)[:1]
+        checked_out = client.post("/chat", json=body).json()["response"]
+        assert checked_out.startswith("No, you're **checked out**")
+        assert "**12:00**" in checked_out
+        repository.get_entries.side_effect = None
+        repository.get_entries.return_value = []
+        assert (
+            "I don't see a recorded check-in or check-out"
+            in client.post("/chat", json=body).json()["response"]
+        )
+    repository.record_punch.assert_not_called()
+
+
+def test_chat_answers_capability_question_before_collecting_leave_details() -> None:
+    with TestClient(create_app(build_container())) as client:
+        result = client.post(
+            "/chat",
+            json={"thread_id": "leave-capability", "message": "can you apply a leave for me"},
+        ).json()
+        assert result["intent"] == "leave_request"
+        assert result["response"].startswith("Yes, I can help you apply for leave.")
+        assert "Which leave type and date(s)" in result["response"]
+        assert not result["interrupts"]
+
+
+def test_chat_regularization_history_reads_requests_without_opening_application() -> None:
+    repository = Mock()
+    repository.get_regularization_requests = Mock(
+        side_effect=lambda _employee, _start, end: [
+            RegularizationRequest(
+                request_id="123", status="Approved", corrections={end: (time(9), time(17))}
+            )
+        ]
+    )
+    with TestClient(create_app(replace(build_container(), attendance_repo=repository))) as client:
+        result = client.post(
+            "/chat",
+            json={
+                "thread_id": "regularization-history",
+                "message": "can you check my previous regularization requests",
+            },
+        ).json()
+    assert "Request **123**" in result["response"]
+    assert "**Approved**" in result["response"]
+    assert result["interrupts"] == []
+    repository.get_regularization_requests.assert_called_once()
+    repository.submit_regularization.assert_not_called()
+
+
+def test_request_status_follow_ups_stay_with_the_current_service() -> None:
+    container = build_container()
+    day = date(2025, 1, 6)
+    attendance = Mock()
+    attendance.get_regularization_requests = Mock(
+        return_value=[
+            RegularizationRequest(
+                request_id=key, status=status, corrections={day: (time(9), time(17))}
+            )
+            for key, status in (("111", "Approved"), ("222", "Rejected"))
+        ]
+    )
+    leave = Mock()
+    leave.get_requests.return_value = [
+        LeaveRequest(
+            employee_id="E1001",
+            leave_type="annual",
+            start_date=day,
+            end_date=day,
+            requested_days=1,
+            status=status,
+        )
+        for status in ("APPROVED", "WAITING_FOR_APPROVAL")
+    ]
+    app = create_app(replace(container, attendance_repo=attendance, leave_repo=leave))
+    with TestClient(app) as client:
+
+        def ask(message: str):
+            return client.post(
+                "/chat", json={"thread_id": "status-filter", "message": message}
+            ).json()
+
+        assert "Do you mean" in ask("only the rejected ones")["response"]
+        assert "**111**" in ask("can you check my previous regularization requests")["response"]
+        result = ask("show me only the rejected requests")
+        assert "**222**" in result["response"] and "**111**" not in result["response"]
+        assert result["interrupts"] == []
+        assert "Approved" in ask("show my leave requests")["response"]
+        result = ask("what about pending ones")
+        assert "Waiting For Approval" in result["response"] and "Approved" not in result["response"]
+        assert result["interrupts"] == []
+    attendance.submit_regularization.assert_not_called()
+    leave.create_request.assert_not_called()

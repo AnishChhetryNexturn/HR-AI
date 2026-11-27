@@ -1,12 +1,15 @@
 import json
 from calendar import monthrange
-from datetime import date, datetime, timedelta
-from threading import Lock
-from typing import Any, Literal
+from datetime import date, datetime
 
+# from datetime import timedelta
+from threading import Lock
+from typing import Any
+
+# from typing import Literal
 from hr_ai.domain.entities.attendance import (
     AttendanceEntry,
-    AttendanceLocation,
+    # AttendanceLocation,
     AttendanceRecord,
 )
 from hr_ai.domain.entities.regularization import (
@@ -238,6 +241,14 @@ class ZohoAttendanceRepository:
                 "Zoho did not confirm the correction. Check Zoho People before retrying."
             )
 
+    def get_regularization_requests(
+        self, employee_id: str, start: date, end: date
+    ) -> list[RegularizationRequest]:
+        try:
+            return list(self._regularization_records(employee_id, start, end).values())
+        except RuntimeError as exc:
+            raise IntegrationError("Zoho returned an invalid regularization report.") from exc
+
     def _regularization_records(
         self, employee_id: str, start: date, end: date
     ) -> dict[str, RegularizationRequest]:
@@ -290,81 +301,81 @@ class ZohoAttendanceRepository:
                 return records
             index += len(rows)
 
-    def record_punch(
-        self,
-        employee_id: str,
-        punch_type: Literal["check_in", "check_out"],
-        punch_time: datetime,
-        location: AttendanceLocation,
-    ) -> AttendanceEntry:
-        if punch_time.tzinfo is None:
-            raise ValueError("Attendance punch time must include a timezone.")
-        today = punch_time.date()
-        entries = self.get_entries(employee_id, today, today)
-        open_entries = [entry for entry in entries if entry.check_in and entry.check_out is None]
-        if punch_type == "check_in" and open_entries:
-            raise ValueError("An open check-in already exists. Check out before checking in.")
-        if punch_type == "check_out" and len(open_entries) != 1:
-            raise ValueError("Exactly one open check-in is required before checking out.")
-        original_open_entry = open_entries[0] if punch_type == "check_out" else None
+    # def record_punch(
+    #     self,
+    #     employee_id: str,
+    #     punch_type: Literal["check_in", "check_out"],
+    #     punch_time: datetime,
+    #     location: AttendanceLocation,
+    # ) -> AttendanceEntry:
+    #     if punch_time.tzinfo is None:
+    #         raise ValueError("Attendance punch time must include a timezone.")
+    #     today = punch_time.date()
+    #     entries = self.get_entries(employee_id, today, today)
+    #     open_entries = [entry for entry in entries if entry.check_in and entry.check_out is None]
+    #     if punch_type == "check_in" and open_entries:
+    #         raise ValueError("An open check-in already exists. Check out before checking in.")
+    #     if punch_type == "check_out" and len(open_entries) != 1:
+    #         raise ValueError("Exactly one open check-in is required before checking out.")
+    #     original_open_entry = open_entries[0] if punch_type == "check_out" else None
 
-        punch_field = "checkIn" if punch_type == "check_in" else "checkOut"
-        data = {
-            "dateFormat": "dd/MM/yyyy HH:mm:ss",
-            punch_field: punch_time.strftime("%d/%m/%Y %H:%M:%S"),
-            "empId": employee_id,
-            "latitude": str(location.latitude),
-            "longitude": str(location.longitude),
-        }
-        if location.accuracy is not None:
-            data["accuracy"] = str(location.accuracy)
-        if location.altitude is not None:
-            data["altitude"] = str(location.altitude)
-        self._client.post_allowing_non_object_success(
-            employee_id,
-            "/people/api/attendance",
-            data=data,
-        )
+    #     punch_field = "checkIn" if punch_type == "check_in" else "checkOut"
+    #     data = {
+    #         "dateFormat": "dd/MM/yyyy HH:mm:ss",
+    #         punch_field: punch_time.strftime("%d/%m/%Y %H:%M:%S"),
+    #         "empId": employee_id,
+    #         "latitude": str(location.latitude),
+    #         "longitude": str(location.longitude),
+    #     }
+    #     if location.accuracy is not None:
+    #         data["accuracy"] = str(location.accuracy)
+    #     if location.altitude is not None:
+    #         data["altitude"] = str(location.altitude)
+    #     self._client.post_allowing_non_object_success(
+    #         employee_id,
+    #         "/people/api/attendance",
+    #         data=data,
+    #     )
 
-        verified_entries = self.get_entries(employee_id, today, today)
-        expected = "check_in" if punch_type == "check_in" else "check_out"
-        verified = next(
-            (
-                entry
-                for entry in verified_entries
-                if (timestamp := getattr(entry, expected)) is not None
-                and ZohoAttendanceRepository._within_punch_tolerance(timestamp, punch_time)
-                and (
-                    original_open_entry is None
-                    or (
-                        entry.attendance_date == original_open_entry.attendance_date
-                        and entry.check_in is not None
-                        and original_open_entry.check_in is not None
-                        and ZohoAttendanceRepository._same_minute(
-                            entry.check_in,
-                            original_open_entry.check_in,
-                        )
-                    )
-                )
-            ),
-            None,
-        )
-        if verified is None:
-            raise RuntimeError(
-                f"Zoho accepted the {punch_type.replace('_', '-')} request, "
-                "but the attendance entry could not be verified. Check Zoho before retrying."
-            )
-        return verified
+    #     verified_entries = self.get_entries(employee_id, today, today)
+    #     expected = "check_in" if punch_type == "check_in" else "check_out"
+    #     verified = next(
+    #         (
+    #             entry
+    #             for entry in verified_entries
+    #             if (timestamp := getattr(entry, expected)) is not None
+    #             and ZohoAttendanceRepository._within_punch_tolerance(timestamp, punch_time)
+    #             and (
+    #                 original_open_entry is None
+    #                 or (
+    #                     entry.attendance_date == original_open_entry.attendance_date
+    #                     and entry.check_in is not None
+    #                     and original_open_entry.check_in is not None
+    #                     and ZohoAttendanceRepository._same_minute(
+    #                         entry.check_in,
+    #                         original_open_entry.check_in,
+    #                     )
+    #                 )
+    #             )
+    #         ),
+    #         None,
+    #     )
+    #     if verified is None:
+    #         raise RuntimeError(
+    #             f"Zoho accepted the {punch_type.replace('_', '-')} request, "
+    #             "but the attendance entry could not be verified. Check Zoho before retrying."
+    #         )
+    #     return verified
 
-    @staticmethod
-    def _same_minute(first: datetime, second: datetime) -> bool:
-        return first.strftime("%Y-%m-%d %H:%M") == second.strftime("%Y-%m-%d %H:%M")
+    # @staticmethod
+    # def _same_minute(first: datetime, second: datetime) -> bool:
+    #     return first.strftime("%Y-%m-%d %H:%M") == second.strftime("%Y-%m-%d %H:%M")
 
-    @staticmethod
-    def _within_punch_tolerance(saved_time: datetime, punch_time: datetime) -> bool:
-        saved_minute = saved_time.replace(second=0, microsecond=0, tzinfo=None)
-        submitted_minute = punch_time.replace(second=0, microsecond=0, tzinfo=None)
-        return abs(saved_minute - submitted_minute) <= timedelta(minutes=1)
+    # @staticmethod
+    # def _within_punch_tolerance(saved_time: datetime, punch_time: datetime) -> bool:
+    #     saved_minute = saved_time.replace(second=0, microsecond=0, tzinfo=None)
+    #     submitted_minute = punch_time.replace(second=0, microsecond=0, tzinfo=None)
+    #     return abs(saved_minute - submitted_minute) <= timedelta(minutes=1)
 
     @staticmethod
     def _parse_punch(value: Any) -> datetime | None:

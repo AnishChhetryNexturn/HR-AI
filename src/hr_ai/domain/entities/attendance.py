@@ -1,6 +1,8 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
+
+# from pydantic import Field
 
 
 class AttendanceEntry(BaseModel):
@@ -14,15 +16,15 @@ class AttendanceEntry(BaseModel):
     check_out: datetime | None = None
 
 
-class AttendanceLocation(BaseModel):
-    """GPS coordinates and optional accuracy supplied for an attendance punch."""
+# class AttendanceLocation(BaseModel):
+#     """GPS coordinates and optional accuracy supplied for an attendance punch."""
 
-    model_config = ConfigDict(frozen=True)
+#     model_config = ConfigDict(frozen=True)
 
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
-    accuracy: float | None = Field(default=None, ge=0)
-    altitude: float | None = None
+#     latitude: float = Field(ge=-90, le=90)
+#     longitude: float = Field(ge=-180, le=180)
+#     accuracy: float | None = Field(default=None, ge=0)
+#     altitude: float | None = None
 
 
 class AttendanceRecord(BaseModel):

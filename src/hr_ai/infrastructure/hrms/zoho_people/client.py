@@ -75,20 +75,20 @@ class ZohoPeopleClient:
             raise RuntimeError("Zoho People API returned an invalid response")
         return result
 
-    def post_allowing_non_object_success(
-        self,
-        employee_id: str,
-        path: str,
-        data: dict[str, str] | None = None,
-    ) -> dict[str, object] | None:
-        """POST to Zoho endpoints that may acknowledge success without an object body."""
-        return self._request(
-            "POST",
-            employee_id,
-            path,
-            data=data,
-            allow_non_object_success=True,
-        )
+    # def post_allowing_non_object_success(
+    #     self,
+    #     employee_id: str,
+    #     path: str,
+    #     data: dict[str, str] | None = None,
+    # ) -> dict[str, object] | None:
+    #     """POST to Zoho endpoints that may acknowledge success without an object body."""
+    #     return self._request(
+    #         "POST",
+    #         employee_id,
+    #         path,
+    #         data=data,
+    #         allow_non_object_success=True,
+    #     )
 
     def _request(
         self,
@@ -97,7 +97,7 @@ class ZohoPeopleClient:
         path: str,
         params: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
-        allow_non_object_success: bool = False,
+        # allow_non_object_success: bool = False,
         allow_api_error_status: bool = False,
     ) -> dict[str, object] | None:
         token = self.token_provider.get_access_token(employee_id)
@@ -127,9 +127,9 @@ class ZohoPeopleClient:
         except ValueError as exc:
             raise RuntimeError("Zoho People API returned invalid JSON") from exc
         if not isinstance(payload, dict):
-            if allow_non_object_success:
-                self._validate_non_object_status(payload)
-                return None
+            # if allow_non_object_success:
+            #     self._validate_non_object_status(payload)
+            #     return None
             raise RuntimeError("Zoho People API returned an invalid response")
         result = {key: value for key, value in payload.items() if isinstance(key, str)}
         envelope = result.get("response")
@@ -140,19 +140,19 @@ class ZohoPeopleClient:
             raise RuntimeError("Zoho People rejected the API request")
         return result
 
-    @staticmethod
-    def _validate_non_object_status(payload: object) -> None:
-        """Reject explicit API errors in list-shaped acknowledgement bodies."""
-        if not isinstance(payload, list):
-            return
-        for item in payload:
-            if not isinstance(item, dict):
-                continue
-            status = item.get("status")
-            if status is not None and status not in (0, "0", "success"):
-                raise RuntimeError("Zoho People rejected the API request")
-            if item.get("error") or item.get("errorcode") or item.get("error_code"):
-                raise RuntimeError("Zoho People rejected the API request")
+    # @staticmethod
+    # def _validate_non_object_status(payload: object) -> None:
+    #     """Reject explicit API errors in list-shaped acknowledgement bodies."""
+    #     if not isinstance(payload, list):
+    #         return
+    #     for item in payload:
+    #         if not isinstance(item, dict):
+    #             continue
+    #         status = item.get("status")
+    #         if status is not None and status not in (0, "0", "success"):
+    #             raise RuntimeError("Zoho People rejected the API request")
+    #         if item.get("error") or item.get("errorcode") or item.get("error_code"):
+    #             raise RuntimeError("Zoho People rejected the API request")
 
     @staticmethod
     def _provider_error_code(response: httpx.Response) -> str | None:

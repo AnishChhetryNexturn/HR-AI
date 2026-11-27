@@ -3,7 +3,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from hr_ai.domain.entities.attendance import AttendanceLocation
+# from hr_ai.domain.entities.attendance import AttendanceLocation
 from hr_ai.domain.entities.leave import HalfDaySession, LeaveBalance, LeaveDay, LeaveDuration
 
 
@@ -84,8 +84,8 @@ class LeavePreviewResponse(BaseModel):
     reason: str
 
 
-class AttendancePunchRequest(BaseModel):
-    """An explicitly confirmed attendance punch with browser-provided location."""
+# class AttendancePunchRequest(BaseModel):
+#     """An explicitly confirmed attendance punch with browser-provided location."""
 
-    confirmed: bool
-    location: AttendanceLocation
+#     confirmed: bool
+#     location: AttendanceLocation

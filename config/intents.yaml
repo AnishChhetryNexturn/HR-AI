@@ -19,6 +19,8 @@ intents:
       - hello
       - hi
       - hey
+      - hi there
+      - hello there
       - good morning
       - good afternoon
       - good evening
@@ -30,6 +32,8 @@ intents:
       - hello
       - hi
       - hey
+      - hi there
+      - hello there
       - good morning
       - good afternoon
       - good evening
@@ -44,6 +48,9 @@ intents:
       - I want to take a half day off
     direct_examples:
       - apply for leave
+      - can you apply a leave
+      - can you apply for leave
+      - could you apply for leave
       - apply my leave
       - apply my leaves
       - apply leave
@@ -57,15 +64,56 @@ intents:
       - regularise a missed check-out
       - submit attendance regularization for this week
       - fix a missing attendance punch from earlier this month
+      - check my previous regularization requests
+      - show my regularization history
+      - what is the status of my regularization request
     direct_examples:
       - apply for regularization
+      - can you check my previous regularization requests
+      - can you check my regularization requests
+      - show me my applied regularization requests
+      - show my regularization requests
+      - list my regularization requests
+      - regularization history
+      - regularization status
+      - can you apply regularization
+      - can you apply for regularization
+      - could you apply regularization
+      - could you apply for regularization
       - apply for attendance regularization
       - apply for regularisation
       - request attendance regularization
       - regularize my attendance
       - regularise my attendance
       - regularization
+      - i forgot to check in
+      - i forgot to check out
+      - forgot to check in
+      - forgot to check out
+      - i missed my check in
+      - i missed my check out
+  attendance_status:
+    examples:
+      - am I currently checked in or checked out
+      - did I clock in today
+      - show my punches for today
+    direct_examples:
+      - am i checked in
+      - am i checked out
+      - am i currently checked in
+      - am i currently checked out
+      - did i check in
+      - did i check out
+      - did i clock in
+      - did i clock out
+      - show my attendance status
+      - what is my attendance status
+      - am i on shift
   attendance_action:
+    unavailable_response: >-
+      No, I can only look up your recorded punches. To record a check-in or check-out,
+      open **Attendance** in **Zoho People**.
+      I can tell you what's already recorded if you ask "Am I checked in?"
     examples:
       - check me in
       - check me out
@@ -84,6 +132,20 @@ intents:
       - check out now
       - clock out now
       - end my shift
+      - can you check in
+      - can you check out
+      - can you check me in
+      - can you check me out
+      - could you check in
+      - could you check out
+      - could you check me in
+      - could you check me out
+      - please check in
+      - please check out
+      - please check me in
+      - please check me out
+      - can you clock in
+      - can you clock out
   leave_eligibility:
     examples:
       - am I eligible for leave
@@ -93,6 +155,22 @@ intents:
     examples:
       - show my leave balance
       - list my leave requests
+      - what is the status of my leave request
+      - show my leave history
+    exact_examples:
+      - check my leave
+    direct_examples:
+      - show my leave balance
+      - show me my leave balance
+      - show my leave balances
+      - my leave balance
+      - how much leave do i have
+      - show my leave requests
+      - list my leave requests
+      - my leave requests
+      - show my leave history
+      - leave request status
+      - what is the status of my leave request
   profile_update:
     examples:
       - update my phone number

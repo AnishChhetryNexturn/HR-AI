@@ -76,7 +76,8 @@ features:
   leave_eligibility: true
   leave_data: true
   leave_request: true
-  attendance_action: true
+  attendance_action: false
+  attendance_status: true
   attendance_regularization: true
   profile_update: true
   policy_qa: true
