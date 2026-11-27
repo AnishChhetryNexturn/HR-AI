@@ -1,5 +1,7 @@
+import json
 from calendar import monthrange
 from datetime import date, datetime, timedelta
+from threading import Lock
 from typing import Any, Literal
 
 from hr_ai.domain.entities.attendance import (
@@ -7,7 +9,12 @@ from hr_ai.domain.entities.attendance import (
     AttendanceLocation,
     AttendanceRecord,
 )
-from hr_ai.domain.errors import NotFoundError
+from hr_ai.domain.entities.regularization import (
+    AttendanceCorrection,
+    RegularizationRange,
+    RegularizationRequest,
+)
+from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 
 
@@ -20,8 +27,11 @@ class ZohoAttendanceRepository:
         present_statuses: set[str],
         unpaid_statuses: set[str],
         scheduled_statuses: set[str],
+        regularization_date_format: str = "%d-%b-%Y",
     ) -> None:
         self._client = client
+        self._regularization_date_format = regularization_date_format
+        self._regularization_lock = Lock()
         self._present_statuses = {status.casefold() for status in present_statuses}
         self._unpaid_statuses = {status.casefold() for status in unpaid_statuses}
         self._scheduled_statuses = {status.casefold() for status in scheduled_statuses}
@@ -114,6 +124,171 @@ class ZohoAttendanceRepository:
                 )
             current_date = date.fromordinal(chunk_end.toordinal() + 1)
         return entries
+
+    def submit_regularization(
+        self,
+        employee_id: str,
+        corrections: list[AttendanceCorrection],
+        *,
+        window: RegularizationRange | None = None,
+    ) -> RegularizationRequest:
+        expected = {item.worked_date: (item.check_in, item.check_out) for item in corrections}
+        if not expected or len(expected) != len(corrections):
+            raise ValueError("Select at least one correction and use each date only once.")
+        start = window.start_date if window else min(expected)
+        end = window.end_date if window else max(expected)
+        if any(not start <= day <= end for day in expected):
+            raise ValueError("Every correction must be within the selected range.")
+        with self._regularization_lock:
+            try:
+                previous = self._regularization_records(employee_id, start, end)
+            except RuntimeError as exc:
+                raise IntegrationError("Zoho returned an invalid regularization report.") from exc
+            closed = {"approved", "rejected", "cancelled", "canceled"}
+            if any(
+                expected.keys() & record.corrections.keys()
+                and record.status.casefold() not in closed
+                for record in previous.values()
+            ):
+                raise ConflictError("A regularization request already needs review for this date.")
+            try:
+                self._create_regularization(employee_id, corrections, start, end, window)
+            except RuntimeError as exc:
+                raise IntegrationError("Zoho rejected the regularization operation.") from exc
+            unverified = (
+                "Zoho acknowledged the correction, but NexHR could not verify the request. "
+                "Check Zoho People before retrying."
+            )
+            try:
+                saved = self._regularization_records(employee_id, start, end)
+            except (IntegrationError, RuntimeError) as exc:
+                raise ConflictError(unverified) from exc
+            matches = [
+                record
+                for key, record in saved.items()
+                if key not in previous and record.corrections == expected
+            ]
+            if len(matches) != 1:
+                raise ConflictError(unverified)
+            return matches[0]
+
+    def _create_regularization(
+        self,
+        employee_id: str,
+        corrections: list[AttendanceCorrection],
+        start: date,
+        end: date,
+        window: RegularizationRange | None,
+    ) -> None:
+        path = "/people/api/attendance/addRegularization"
+        date_format = self._regularization_date_format
+        if window is not None:
+            # Zoho documents Day, Week and Month for form discovery.
+            periods = ("Week", "Month") if window.period == "Week" else ("Month",)
+        else:
+            periods = ("Day", "Month") if start == end else ("Month",)
+        params = {"startDate": start.strftime(date_format), "endDate": end.strftime(date_format)}
+        payload = {}
+        for item in corrections:
+            reason = {"reason": item.reason.value}
+            if item.description:
+                reason["desc"] = item.description
+            payload[item.worked_date.strftime(date_format)] = {
+                "ftime": item.check_in.hour * 60 + item.check_in.minute,
+                "ttime": item.check_out.hour * 60 + item.check_out.minute,
+                "reasonanddesc": reason,
+            }
+        # Some organizations expose the date through the Month form only.
+        for period in periods:
+            form = self._client.post(
+                employee_id, path, data={**params, "type": "getExistingRecords", "period": period}
+            )
+            details = form.get("result")
+            if str(form.get("status")) != "0" or not isinstance(details, dict):
+                raise IntegrationError("Zoho did not return the regularization form.")
+            days = details.get("dayList")
+            if isinstance(days, list) and all(day in days for day in payload):
+                break
+        else:
+            raise ConflictError("Zoho does not offer regularization for the selected dates.")
+        if details.get("isAttachMentManadatory"):
+            raise ValueError("Zoho requires an attachment. Submit this request in Zoho People.")
+        if details.get("isDescriptionMandatory") and any(
+            not item.description for item in corrections
+        ):
+            raise ValueError("Zoho requires a description for this request.")
+        try:
+            response = self._client.post(
+                employee_id, path, data={**params, "type": "addData", "data": json.dumps(payload)}
+            )
+        except IntegrationError as exc:
+            if exc.status_code is not None and exc.status_code < 500:
+                raise
+            raise ConflictError(
+                "The submission outcome is unknown. Check Zoho People before retrying."
+            ) from exc
+        except RuntimeError as exc:
+            raise ConflictError(
+                "The submission outcome is unknown. Check Zoho People before retrying."
+            ) from exc
+        envelope = response.get("response")
+        body = envelope if isinstance(envelope, dict) else response
+        if str(body.get("status")) != "0" or body.get("errors") or body.get("error"):
+            raise ConflictError(
+                "Zoho did not confirm the correction. Check Zoho People before retrying."
+            )
+
+    def _regularization_records(
+        self, employee_id: str, start: date, end: date
+    ) -> dict[str, RegularizationRequest]:
+        record_id = self._client.token_provider.get_employee_record_id(employee_id)
+        records: dict[str, RegularizationRequest] = {}
+        index = 1
+        while True:
+            response = self._client.get_allowing_api_error_status(
+                employee_id,
+                "/people/api/attendance/getRegularizationRecords",
+                params={
+                    "employeeId": employee_id,
+                    "fromdate": start.isoformat(),
+                    "todate": end.isoformat(),
+                    "dateFormat": "yyyy-MM-dd",
+                    "startIndex": str(index),
+                },
+            )
+            rows = response.get("result")
+            if str(response.get("status")) != "0" or not isinstance(rows, list):
+                raise IntegrationError("Zoho returned an invalid regularization report.")
+            for row in rows:
+                if not isinstance(row, dict) or str(row.get("employeeErecno")) != record_id:
+                    raise IntegrationError("Zoho returned an unexpected employee in the report.")
+                try:
+                    request_id = str(row["recordId"])
+                    status = row["approvalStatus"].strip()
+                    corrections = {}
+                    for item in row["regDetails"]:
+                        try:
+                            day = datetime.strptime(
+                                item["date"], self._regularization_date_format
+                            ).date()
+                        except ValueError:
+                            day = datetime.strptime(item["date"], "%d-%b-%Y").date()
+                        corrections[day] = (
+                            datetime.strptime(item["newCheckInTime"], "%I:%M %p").time(),
+                            datetime.strptime(item["newCheckOutTime"], "%I:%M %p").time(),
+                        )
+                    if not request_id.isdecimal() or not status or not corrections:
+                        raise ValueError("Missing regularization details.")
+                    if request_id in records:
+                        raise ValueError("Duplicate regularization record.")
+                except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                    raise IntegrationError("Zoho returned invalid regularization details.") from exc
+                records[request_id] = RegularizationRequest(
+                    request_id=request_id, status=status, corrections=corrections
+                )
+            if len(rows) < 200:
+                return records
+            index += len(rows)
 
     def record_punch(
         self,

@@ -51,6 +51,20 @@ intents:
       - request leave
       - book leave
       - submit my leave
+  attendance_regularization:
+    examples:
+      - I missed a punch yesterday and need to correct my attendance
+      - regularise a missed check-out
+      - submit attendance regularization for this week
+      - fix a missing attendance punch from earlier this month
+    direct_examples:
+      - apply for regularization
+      - apply for attendance regularization
+      - apply for regularisation
+      - request attendance regularization
+      - regularize my attendance
+      - regularise my attendance
+      - regularization
   attendance_action:
     examples:
       - check me in

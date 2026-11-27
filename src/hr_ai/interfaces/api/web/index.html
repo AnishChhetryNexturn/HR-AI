@@ -124,6 +124,8 @@
       .chat-log { display: flex; flex: 1; flex-direction: column; gap: 13px; padding: 20px; overflow: auto; }
       .message { max-width: min(82%, 500px); padding: 11px 13px; border-radius: 13px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
       .message.assistant { align-self: flex-start; border: 1px solid #edf0ed; border-top-left-radius: 4px; background: #fafbfa; }
+      .message.regularization-message { width: 100%; max-width: 100%; white-space: normal; }
+      .regularization-message .regularization-dates { max-height: 360px; overflow: auto; }
       .message.user { align-self: flex-end; border-top-right-radius: 4px; color: white; background: var(--green); }
       .message-note { margin-top: 8px; color: #758179; font-size: 10px; }
       .chat-suggestions { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 18px 12px; }
@@ -158,6 +160,15 @@
       .leave-review[hidden] { display: none; }
       .leave-day-row button { padding: 8px; border: 0; border-radius: 7px; color: #5d6862; background: #e9edea; }
       .punch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .regularization-form .form-field { min-width: 0; }
+      .regularization-form .description-field { grid-column: 1 / -1; }
+      .regularization-form [hidden] { display: none; }
+      .regularization-dates { display: grid; gap: 10px; margin-top: 16px; }
+      .regularization-day { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; }
+      .regularization-day legend { padding: 0 5px; font-size: 11px; font-weight: 700; }
+      .regularization-form .punch-actions { margin-top: 16px; }
+      .regularization-form .leave-review { white-space: pre-line; }
+      .regularization-form .leave-review:empty { display: none; }
       .punch-actions .action-button { margin: 0; padding: 10px 14px; font-size: 11px; }
       @media (max-width: 640px) {
         .form-grid { grid-template-columns: 1fr; }
@@ -218,6 +229,7 @@
           <button data-page="profile"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 20c.7-3.1 3.3-5 7-5s6.3 1.9 7 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>My Profile</button>
           <button data-page="leave"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5.5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 3.5v4M16.5 3.5v4M3.5 10h17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Leave</button>
           <button data-page="attendance"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19.5h16M6.5 16V10m5.5 6V5m5.5 11v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Attendance</button>
+          <button data-page="regularization" hidden><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 6h14v14H5zM8 4v4m8-4v4M5 10h14m-10 5 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Regularization</button>
         </nav>
         <div class="sidebar-bottom">
           <div class="help-card"><strong>Need a hand?</strong><p>Your HR assistant can help with policies, leave, and more.</p><button class="text-button" data-go="assistant">Ask the assistant →</button></div>
@@ -234,7 +246,7 @@
       </main>
     </div>
     <script>
-      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, dailyEntries: [], authRequired: false, busy: false, leaveSelections: [], leavePreview: null };
+      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, dailyEntries: [], authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
         days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -456,6 +468,206 @@
           showNotice(error.message, true);
         }
       }
+      function regularizationFields(singleDay) {
+        return `<div class="form-grid">
+          ${singleDay ? '<label class="form-field">Worked date *<input name="worked_date" type="date" required></label>' : ""}
+          <label class="form-field">Reason${singleDay ? " *" : ""}<select name="reason" ${singleDay ? "required" : ""}>
+            ${singleDay ? "" : '<option value="">Skip this date</option>'}
+            <option>Forgot to check-in</option><option>Forgot to check-out</option>
+          </select></label>
+          <label class="form-field">Missing punch time *<input name="missing_time" type="time" ${singleDay ? "required" : "disabled"}></label>
+          <label class="form-field">Check-out time (if both punches are missing)<input name="check_out_time" type="time" ${singleDay ? "" : "disabled"}></label>
+          <label class="form-field description-field">Description<input name="description" maxlength="500" ${singleDay ? "" : "disabled"}></label>
+        </div>`;
+      }
+      function regularizationFormMarkup() {
+        return `<form id="regularization-form" class="regularization-form">
+            <div class="form-grid">
+              <label class="form-field">Period *<select name="period" required>
+                <option>Day</option><option>Week</option><option>Month</option><option>Custom</option>
+              </select></label>
+              <label class="form-field" data-range-start hidden>Start date *<input name="range_start" type="date" disabled></label>
+              <label class="form-field" data-range-end hidden>End date *<input name="range_end" type="date" disabled></label>
+            </div>
+            <div class="regularization-dates" data-regularization-dates>${regularizationFields(true)}</div>
+            <div class="punch-actions">
+              <button class="action-button secondary" type="submit">Preview correction</button>
+              <button class="action-button" type="button" data-confirm-correction disabled>Confirm and submit</button>
+            </div>
+            <div class="leave-review" role="status" data-correction-status></div>
+          </form>`;
+      }
+      function renderRegularization() {
+        return `${pageHeading("Time & attendance", "Regularization", "Correct missed attendance punches for one or more worked dates.")}
+          <article class="card">${cardHead("Apply for regularization", "Enter times in 24-hour format (for example, 17:30) using your organization's timezone.")}
+          ${regularizationFormMarkup()}</article>`;
+      }
+      function regularizationWindow(period, startValue, endValue) {
+        if (!startValue || (period === "Custom" && !endValue)) return null;
+        const start = new Date(`${startValue}T00:00:00Z`);
+        const end = new Date(`${(period === "Custom" ? endValue : startValue)}T00:00:00Z`);
+        if (period === "Week") {
+          start.setUTCDate(start.getUTCDate() - start.getUTCDay());
+          end.setTime(start.getTime());
+          end.setUTCDate(end.getUTCDate() + 6);
+        } else if (period === "Month") {
+          start.setUTCDate(1);
+          end.setUTCMonth(end.getUTCMonth() + 1, 0);
+        }
+        if (end < start || end - start >= 31 * 86400000) return null;
+        const isoDate = (date) => date.toISOString().slice(0, 10);
+        return { period, start_date: isoDate(start), end_date: isoDate(end) };
+      }
+      function bindRegularization(form, submitInChat = null) {
+        const previewButton = form.querySelector('[type="submit"]');
+        const confirmButton = form.querySelector("[data-confirm-correction]");
+        const status = form.querySelector("[data-correction-status]");
+        const dates = form.querySelector("[data-regularization-dates]");
+        const period = form.elements.period;
+        const start = form.elements.range_start;
+        const end = form.elements.range_end;
+        let reviewed = null;
+        let window = null;
+        const clearPreview = () => {
+          reviewed = null;
+          confirmButton.disabled = true;
+          status.textContent = "";
+        };
+        const updateDateFields = () => {
+          const singleDay = period.value === "Day";
+          const custom = period.value === "Custom";
+          start.disabled = !custom;
+          start.required = custom;
+          end.disabled = !custom;
+          end.required = custom;
+          form.querySelector("[data-range-start]").hidden = !custom;
+          form.querySelector("[data-range-end]").hidden = !custom;
+          const now = new Date();
+          const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))
+            .toISOString().slice(0, 10);
+          window = singleDay ? null : regularizationWindow(
+            period.value, custom ? start.value : today, end.value
+          );
+          if (singleDay) {
+            dates.innerHTML = regularizationFields(true);
+            return;
+          }
+          if (!window) {
+            dates.replaceChildren();
+            if (custom && start.value && end.value) {
+              status.textContent = "Select a date range of 1 to 31 days.";
+            }
+            return;
+          }
+          const day = new Date(`${window.start_date}T00:00:00Z`);
+          const last = new Date(`${window.end_date}T00:00:00Z`);
+          const label = new Intl.DateTimeFormat(undefined, {
+            weekday: "short", year: "numeric", month: "short", day: "numeric", timeZone: "UTC"
+          });
+          const rows = [];
+          while (day <= last) {
+            const iso = day.toISOString().slice(0, 10);
+            rows.push(`<fieldset class="regularization-day" data-date="${iso}"><legend>${safe(label.format(day))}</legend>${regularizationFields(false)}</fieldset>`);
+            day.setUTCDate(day.getUTCDate() + 1);
+          }
+          dates.innerHTML = `<p class="card-subtitle">Choose a reason for each date you want to correct.</p>${rows.join("")}`;
+        };
+        const setBusy = (active) => {
+          for (const field of form.querySelectorAll("input, select")) {
+            if (active) {
+              field.dataset.wasDisabled = String(field.disabled);
+              field.disabled = true;
+            } else {
+              field.disabled = field.dataset.wasDisabled === "true";
+              delete field.dataset.wasDisabled;
+            }
+          }
+          previewButton.disabled = active;
+          confirmButton.disabled = active || !reviewed;
+        };
+        const readPunch = (row, workedDate) => {
+          const fieldValue = (name) => row.querySelector(`[name="${name}"]`).value;
+          return {
+            worked_date: workedDate,
+            reason: fieldValue("reason"),
+            missing_time: fieldValue("missing_time"),
+            check_out_time: fieldValue("check_out_time") || null,
+            description: fieldValue("description")
+          };
+        };
+        form.addEventListener("input", (event) => {
+          clearPreview();
+          if ([period, start, end].includes(event.target)) {
+            updateDateFields();
+          } else if (event.target.name === "reason") {
+            const row = event.target.closest(".regularization-day");
+            if (row) {
+              const selected = Boolean(event.target.value);
+              row.querySelectorAll("input").forEach((field) => { field.disabled = !selected; });
+              row.querySelector('[name="missing_time"]').required = selected;
+            }
+          }
+        });
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (previewButton.disabled) return;
+          clearPreview();
+          const singleDay = period.value === "Day";
+          const path = "/attendance/regularization" + (singleDay ? "" : "/range");
+          let draft;
+          if (singleDay) {
+            draft = readPunch(dates, form.elements.worked_date.value);
+          } else {
+            if (!window) {
+              status.textContent = "Select a date range of 1 to 31 days.";
+              return;
+            }
+            const punches = [...dates.querySelectorAll(".regularization-day")]
+              .map((row) => readPunch(row, row.dataset.date))
+              .filter((punch) => punch.reason);
+            if (!punches.length) {
+              status.textContent = "Choose a reason for at least one worked date.";
+              return;
+            }
+            draft = { window, punches };
+          }
+          setBusy(true);
+          status.textContent = "Checking attendance…";
+          try {
+            const expected = await api(`${path}/preview`, { method: "POST", body: JSON.stringify(draft) });
+            const payload = { ...(singleDay ? { punch: draft } : draft), expected, confirmed: true };
+            reviewed = { path, payload };
+            const lines = (singleDay ? [expected] : expected).map((correction) =>
+              `${correction.worked_date} · ${correction.check_in.slice(0, 5)}–${correction.check_out.slice(0, 5)}`);
+            status.textContent = ["Review your corrections", ...lines, "Confirm to send to Zoho People."].join("\n");
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            setBusy(false);
+          }
+        });
+        confirmButton.addEventListener("click", async () => {
+          if (!reviewed || confirmButton.disabled) return;
+          const { path, payload } = reviewed;
+          reviewed = null;
+          setBusy(true);
+          status.textContent = "Submitting correction…";
+          try {
+            if (submitInChat) {
+              await submitInChat(payload);
+              return;
+            }
+            const result = await api(path, { method: "POST", body: JSON.stringify(payload) });
+            form.reset();
+            status.textContent = `Request ${result.request_id} · ${result.status}`;
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            setBusy(false);
+            if (payload.window && period.value === "Day") updateDateFields();
+          }
+        });
+      }
       function renderAttendance() {
         const record = state.attendance || {};
         const ratio = record.scheduled_days ? Math.round((record.present_days / record.scheduled_days) * 100) : 0;
@@ -476,13 +688,13 @@
         return `${pageHeading("Here to help", "AI Assistant", "Ask a question in plain language. Profile changes will always ask for your confirmation first.")}
           <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">People Assistant</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> ${state.authRequired ? "Connected · Zoho People" : "Available · Demo mode"}</div></div></div>
             <div class="chat-log" id="chat-log">${chatMessages}</div>
-            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="What is the medical leave policy?">Medical leave policy</button><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Apply my leave">Apply for leave</button><button type="button" class="suggestion" data-prompt="Check me in">Check in</button><button type="button" class="suggestion" data-prompt="Check me out">Check out</button></div>
+            <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="What is the medical leave policy?">Medical leave policy</button><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Apply my leave">Apply for leave</button><button type="button" class="suggestion" data-prompt="Check me in">Check in</button><button type="button" class="suggestion" data-prompt="Check me out">Check out</button>${state.authRequired ? '<button type="button" class="suggestion" data-prompt="Apply for regularization">Regularization</button>' : ""}</div>
             <form class="chat-form" id="chat-form"><input id="chat-input" autocomplete="off" placeholder="Ask your HR assistant…" aria-label="Message"><button class="send-button" id="send-button" aria-label="Send message"><svg viewBox="0 0 24 24" fill="none"><path d="m4 4 16 8-16 8 3-8-3-8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></form></section>
             <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="What is the medical leave policy?">What is the medical leave policy?</button><button type="button" class="prompt-item" data-prompt="How much annual leave do I have?">How much annual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button></div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
       }
       function renderPage() {
         const content = document.getElementById("content");
-        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance };
+        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance, regularization: renderRegularization };
         const balanceError = state.balanceError
           ? `<article class="card" role="alert"><p class="subhead">Leave balances couldn't be loaded: ${safe(state.balanceError)}</p><button class="assistant-link" data-retry-balances>Retry leave balances</button></article>`
           : "";
@@ -490,7 +702,9 @@
         content.querySelector("[data-retry-balances]")?.addEventListener("click", retryBalances);
         if (state.page === "assistant") {
           const log = document.getElementById("chat-log");
+          if (state.regularizationChatBox) log.append(state.regularizationChatBox);
           log.scrollTop = log.scrollHeight;
+          updateChatRegularizationControls();
           document.getElementById("chat-form").addEventListener("submit", (event) => {
             event.preventDefault();
             const input = document.getElementById("chat-input");
@@ -562,6 +776,10 @@
         content.querySelectorAll("[data-refresh-leave]").forEach((button) => {
           button.addEventListener("click", () => refreshLeaveStatus(button.dataset.refreshLeave, button));
         });
+        const regularizationForm = content.querySelector("#regularization-form");
+        if (regularizationForm && !state.regularizationChatBox?.contains(regularizationForm)) {
+          bindRegularization(regularizationForm);
+        }
         content.querySelectorAll("[data-punch]").forEach((button) => {
           button.addEventListener("click", () => submitPunch(button.dataset.punch, button));
         });
@@ -584,6 +802,7 @@
             return;
           }
           state.authRequired = auth.login_required;
+          document.querySelector('[data-page="regularization"]').hidden = !state.authRequired;
           const balancesPromise = api("/leave/balances").then(
             (balances) => ({ balances, error: null }),
             (error) => ({ balances: null, error: error.message })
@@ -621,7 +840,37 @@
         saveHistory();
         renderPage();
       }
+      function updateChatRegularizationControls() {
+        const blocked = Boolean(state.regularizationChatBox);
+        for (const id of ["chat-input", "send-button"]) {
+          const element = document.getElementById(id);
+          if (element) element.disabled = blocked;
+        }
+      }
+      function addRegularizationConfirmation(interrupt) {
+        const box = document.createElement("div");
+        box.className = "message assistant regularization-message";
+        box.innerHTML = `${cardHead("Apply for regularization", "Enter times in 24-hour format using your organization's timezone.")}
+          ${regularizationFormMarkup()}`;
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "action-button secondary";
+        cancel.textContent = "Cancel";
+        box.append(cancel);
+        bindRegularization(box.querySelector("form"), (payload) =>
+          resumeChat({ ...payload, approved: true }, box, interrupt));
+        cancel.addEventListener("click", () => resumeChat({ approved: false }, box, interrupt));
+        state.regularizationChatBox = box;
+        const log = document.getElementById("chat-log");
+        log.append(box);
+        log.scrollTop = log.scrollHeight;
+        updateChatRegularizationControls();
+      }
       function addConfirmation(interrupt) {
+        if (interrupt.kind === "regularization_confirmation") {
+          addRegularizationConfirmation(interrupt);
+          return;
+        }
         const log = document.getElementById("chat-log");
         const box = document.createElement("div");
         box.className = "message assistant";
@@ -667,6 +916,7 @@
         if (state.busy) return;
         state.busy = true;
         let resumeRequested = false;
+        const isRegularization = interrupt.kind === "regularization_confirmation";
         confirmationBox.querySelectorAll("button").forEach((button) => { button.disabled = true; });
         try {
           if (payload.approved && interrupt.kind === "attendance_confirmation") {
@@ -685,7 +935,9 @@
           const result = await api("/chat", { method: "POST", body: JSON.stringify({ thread_id: threadId, resume_payload: payload }) });
           resumeRequested = false;
           confirmationBox.remove();
+          if (isRegularization) state.regularizationChatBox = null;
           appendMessage("assistant", result.response || (payload.approved ? "Update confirmed." : "Update cancelled."));
+          if (isRegularization) return;
           showNotice(payload.approved ? "Confirmed action completed." : "No changes made.");
           if (interrupt.kind === "leave_request_confirmation" || interrupt.kind === "attendance_confirmation") {
             await refreshHrData();
@@ -695,7 +947,9 @@
         } catch (error) {
           if (resumeRequested) {
             confirmationBox.remove();
-            const actionConfirmation = interrupt.kind === "leave_request_confirmation"
+            if (isRegularization) state.regularizationChatBox = null;
+            const actionConfirmation = isRegularization
+              || interrupt.kind === "leave_request_confirmation"
               || interrupt.kind === "attendance_confirmation";
             const hasActionableStatus = [400, 401, 403, 409, 422].includes(error.status);
             const detail = actionConfirmation && !hasActionableStatus
@@ -756,7 +1010,7 @@
       }
       async function sendMessage(rawMessage) {
         const message = String(rawMessage || "").trim();
-        if (!message || state.busy) return;
+        if (!message || state.busy || state.regularizationChatBox) return;
         state.busy = true;
         appendMessage("user", message);
         const input = document.getElementById("chat-input");
@@ -788,7 +1042,7 @@
           const currentInput = document.getElementById("chat-input");
           const currentButton = document.getElementById("send-button");
           if (currentInput) currentInput.focus();
-          if (currentButton) currentButton.disabled = false;
+          if (currentButton) currentButton.disabled = Boolean(state.regularizationChatBox);
         }
       }
       document.querySelectorAll(".nav button").forEach((button) => button.addEventListener("click", () => changePage(button.dataset.page)));

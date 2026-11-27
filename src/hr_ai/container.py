@@ -160,6 +160,7 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
             list_config("present_statuses"),
             list_config("unpaid_statuses"),
             list_config("scheduled_statuses"),
+            settings.zoho.get("regularization_date_format", "%d-%b-%Y"),
         ),
     }
 

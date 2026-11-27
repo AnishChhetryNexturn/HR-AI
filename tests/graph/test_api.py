@@ -1,9 +1,12 @@
-from datetime import date, timedelta
+from dataclasses import replace
+from datetime import date, datetime, time, timedelta
 from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 
 from hr_ai.container import build_container
+from hr_ai.domain.entities.attendance import AttendanceEntry
+from hr_ai.domain.entities.regularization import RegularizationRequest
 from hr_ai.domain.errors import ConflictError, IntegrationError
 from hr_ai.infrastructure.auth.mock_oauth_login import MockOAuthLogin
 from hr_ai.interfaces.api.main import create_app
@@ -353,3 +356,156 @@ def test_employee_can_check_in_and_out_through_the_web_api() -> None:
     assert check_out.status_code == 200
     assert check_out.json()["check_out"] is not None
     assert client.post("/attendance/check-out", json=confirmed).status_code == 409
+
+
+def test_regularization_preview_and_confirm_require_unchanged_attendance() -> None:
+    day = date(2025, 1, 2)
+    repository = Mock()
+    repository.get_entries.return_value = [
+        AttendanceEntry(
+            employee_id="E1001", attendance_date=day, check_in=datetime.combine(day, time(9))
+        )
+    ]
+    repository.submit_regularization = Mock(
+        return_value=RegularizationRequest(
+            request_id="123", status="Waiting for approval", corrections={day: (time(9), time(17))}
+        )
+    )
+    path = "/attendance/regularization"
+    punch = {
+        "worked_date": day.isoformat(),
+        "missing_time": "17:00",
+        "reason": "Forgot to check-out",
+    }
+    with TestClient(create_app(replace(build_container(), attendance_repo=repository))) as client:
+        preview = client.post(f"{path}/preview", json=punch)
+        assert preview.status_code == 200
+        expected = preview.json()
+        assert expected["check_in"] == "09:00:00"
+        body = {"punch": punch, "expected": expected, "confirmed": False}
+        assert client.post(path, json=body).status_code == 400
+        body["confirmed"] = True
+        repository.get_entries.return_value[0] = AttendanceEntry(
+            employee_id="E1001", attendance_date=day, check_in=datetime.combine(day, time(10))
+        )
+        assert client.post(path, json=body).status_code == 409
+        repository.submit_regularization.assert_not_called()
+        body["expected"] = client.post(f"{path}/preview", json=punch).json()
+        response = client.post(path, json=body)
+        assert response.status_code == 201
+        assert response.json()["request_id"] == "123"
+        employee_id, corrections = repository.submit_regularization.call_args.args
+        assert employee_id == "E1001"
+        assert corrections[0].check_in == time(10)
+
+
+def test_regularization_range_previews_selected_days_and_submits_one_request() -> None:
+    first, second = date(2025, 1, 6), date(2025, 1, 8)
+    repository = Mock()
+    repository.get_entries.return_value = [
+        AttendanceEntry(
+            employee_id="E1001", attendance_date=day, check_in=datetime.combine(day, time(9))
+        )
+        for day in (first, second)
+    ]
+    repository.submit_regularization = Mock(
+        return_value=RegularizationRequest(
+            request_id="123",
+            status="Waiting for approval",
+            corrections={day: (time(9), time(17)) for day in (first, second)},
+        )
+    )
+    draft = {
+        "window": {"period": "Week", "start_date": "2025-01-05", "end_date": "2025-01-11"},
+        "punches": [
+            {
+                "worked_date": day.isoformat(),
+                "missing_time": "17:00",
+                "reason": "Forgot to check-out",
+            }
+            for day in (second, first)
+        ],
+    }
+    path = "/attendance/regularization/range"
+    with TestClient(create_app(replace(build_container(), attendance_repo=repository))) as client:
+        invalid = {**draft, "punches": draft["punches"] * 2}
+        assert client.post(f"{path}/preview", json=invalid).status_code == 422
+        repository.get_entries.assert_not_called()
+        preview = client.post(f"{path}/preview", json=draft)
+        assert preview.status_code == 200
+        repository.get_entries.assert_called_once_with("E1001", first, second)
+        expected = preview.json()
+        assert [item["worked_date"] for item in expected] == [first.isoformat(), second.isoformat()]
+        assert (
+            client.post(
+                path, json={**draft, "expected": expected[::-1], "confirmed": True}
+            ).status_code
+            == 409
+        )
+        repository.submit_regularization.assert_not_called()
+        response = client.post(path, json={**draft, "expected": expected, "confirmed": True})
+        assert response.status_code == 201
+        assert response.json()["request_id"] == "123"
+        args, kwargs = repository.submit_regularization.call_args
+        assert args[0] == "E1001"
+        assert [item.worked_date for item in args[1]] == [first, second]
+        assert kwargs["window"].period == "Week"
+
+
+def test_chat_regularization_previews_and_confirms_before_writing() -> None:
+    day = date(2025, 1, 6)
+    repository = Mock()
+    repository.get_entries.return_value = [
+        AttendanceEntry(
+            employee_id="E1001", attendance_date=day, check_in=datetime.combine(day, time(9))
+        )
+    ]
+    repository.submit_regularization = Mock(
+        return_value=RegularizationRequest(
+            request_id="123", status="Waiting for approval", corrections={day: (time(9), time(17))}
+        )
+    )
+    punch = {
+        "worked_date": day.isoformat(),
+        "reason": "Forgot to check-out",
+        "missing_time": "17:00",
+    }
+    draft = {
+        "window": {"period": "Week", "start_date": "2025-01-05", "end_date": "2025-01-11"},
+        "punches": [punch],
+    }
+    with TestClient(create_app(replace(build_container(), attendance_repo=repository))) as client:
+        for mode in ("day", "range", "cancel"):
+            thread = {"thread_id": f"regularization-{mode}"}
+            start = client.post("/chat", json={**thread, "message": "Apply for regularization"})
+            assert start.status_code == 200
+            assert start.json()["interrupts"] == [{"kind": "regularization_confirmation"}]
+            if mode == "cancel":
+                payload = {"approved": False}
+            elif mode == "day":
+                preview = client.post("/attendance/regularization/preview", json=punch)
+                assert preview.status_code == 200
+                payload = {
+                    "punch": punch,
+                    "expected": preview.json(),
+                    "approved": True,
+                    "confirmed": True,
+                }
+            else:
+                preview = client.post("/attendance/regularization/range/preview", json=draft)
+                assert preview.status_code == 200
+                payload = {**draft, "expected": preview.json(), "approved": True, "confirmed": True}
+            repository.submit_regularization.assert_not_called()
+            response = client.post("/chat", json={**thread, "resume_payload": payload})
+            assert response.status_code == 200
+            assert response.json()["interrupts"] == []
+            if mode == "cancel":
+                assert "No regularization request was submitted" in response.json()["response"]
+                repository.submit_regularization.assert_not_called()
+            else:
+                assert "123 was submitted and verified" in response.json()["response"]
+                args, kwargs = repository.submit_regularization.call_args
+                assert args[0] == "E1001"
+                assert args[1][0].check_out == time(17)
+                assert (kwargs["window"] is None) == (mode == "day")
+                repository.submit_regularization.reset_mock()

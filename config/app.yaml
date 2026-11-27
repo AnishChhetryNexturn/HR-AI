@@ -58,6 +58,7 @@ zoho:
     compensatory_off: Compensatory Off
     annual: Earned Leave
     optional_holiday: Optional Holiday
+  regularization_date_format: ${HR_AI_ZOHO_REGULARIZATION_DATE_FORMAT:-%d-%b-%Y}
   attendance:
     timezone: ${HR_AI_ORG_TIMEZONE:-Asia/Kolkata}
     present_statuses:
@@ -76,6 +77,7 @@ features:
   leave_data: true
   leave_request: true
   attendance_action: true
+  attendance_regularization: true
   profile_update: true
   policy_qa: true
   out_of_scope: true

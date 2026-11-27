@@ -1,7 +1,12 @@
 from datetime import date, datetime
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 from hr_ai.domain.entities.attendance import AttendanceEntry, AttendanceLocation, AttendanceRecord
+from hr_ai.domain.entities.regularization import (
+    AttendanceCorrection,
+    RegularizationRange,
+    RegularizationRequest,
+)
 
 
 class AttendanceRepository(Protocol):
@@ -22,3 +27,16 @@ class AttendanceRepository(Protocol):
         punch_time: datetime,
         location: AttendanceLocation,
     ) -> AttendanceEntry: ...
+
+
+@runtime_checkable
+class RegularizationRepository(Protocol):
+    """Submit attendance corrections through a provider's approval workflow."""
+
+    def submit_regularization(
+        self,
+        employee_id: str,
+        corrections: list[AttendanceCorrection],
+        *,
+        window: RegularizationRange | None = None,
+    ) -> RegularizationRequest: ...
