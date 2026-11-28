@@ -198,7 +198,7 @@ def test_direct_profile_update_example_routes_without_llm() -> None:
     )
 
     assert result["intent"] == "profile_update"
-    assert result["response"] == "Please specify an editable profile field and its new value."
+    assert result["response"] == "What is your new **phone number**?"
     assert not result.get("interrupts")
     assert container.llm.calls == []
 
@@ -349,6 +349,13 @@ def test_chat_leave_request_collects_details_and_requires_confirmation() -> None
     assert "submitted for approval" in completed["response"]
     assert len(container.leave_repo.get_requests("E1001")) == 2
     assert container.auditor.events[-1].action == "leave_request_submitted"
+    reference = completed["last_submitted_request"]["id"]
+    container.llm = FakeLLM({"router": '{"intent":"request_status"}'})
+    result = graph.invoke({"message": "How is the one I just sent progressing?"}, config)
+    assert result["intent"] == "request_status"
+    assert result["response"] == f"Leave request **{reference}** is currently **SUBMITTED**."
+    assert not graph.get_state(config).tasks
+    assert len(container.leave_repo.get_requests("E1001")) == 2
 
 
 def test_chat_directs_live_punch_requests_to_zoho() -> None:
@@ -368,3 +375,78 @@ def test_chat_directs_live_punch_requests_to_zoho() -> None:
         assert "Am I checked in?" in result["response"]
         assert not graph.get_state(config).tasks
     assert container.llm.calls == []
+
+
+def test_gemini_structured_draft_keeps_date_for_leave_type_follow_up(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "hr_ai.application.features.leave_request.tools._organization_today",
+        lambda _services: date(2026, 11, 28),
+    )
+    container = make_container({"router": '{"operation":"leave.apply","dates":["2026-11-30"]}'})
+    container.settings.adapters["llm_provider"] = "gemini"
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "gemini-leave-date"}}
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "apply a leave for day after tommorow"},
+        config,
+    )
+    assert "**Nov 30, 2026**" in result["response"]
+    assert "Which leave type" in result["response"]
+    assert len(container.llm.calls) == 1
+    before = len(container.leave_repo.get_requests("E1001"))
+
+    assert result["awaiting_detail"] == "leave_type"
+    container.llm.scripted["router"] = '{"operation":"out_of_scope"}'
+    graph.invoke({"message": "casual"}, config)
+    preview = graph.get_state(config).tasks[0].interrupts[0].value
+    assert preview["kind"] == "leave_request_confirmation"
+    assert preview["start_date"] == "2026-11-30"
+    assert len(container.llm.calls) == 1
+    assert len(container.leave_repo.get_requests("E1001")) == before
+
+
+def test_gemini_structured_draft_rejects_invalid_calendar_date(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "hr_ai.application.features.leave_request.tools._organization_today",
+        lambda _services: date(2026, 11, 28),
+    )
+    container = make_container({"router": '{"operation":"leave.apply","dates":["2026-11-31"]}'})
+    container.settings.adapters["llm_provider"] = "gemini"
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "invalid-gemini-leave-date"}}
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "apply for leave next week"},
+        config,
+    )
+    assert "Which leave type and date(s)" in result["response"]
+    assert not graph.get_state(config).tasks
+
+
+def test_gemini_structured_profile_edit_keeps_value_and_requires_confirmation() -> None:
+    container = make_container(
+        {"router": ('{"operation":"profile.update","field":"address","value":"12 Cedar Lane"}')}
+    )
+    container.settings.adapters["llm_provider"] = "gemini"
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "gemini-profile-preview"}}
+    before = container.employee_repo.get_employee("E1001")
+    graph.invoke(
+        {"employee_id": "E1001", "message": "My new mailing address is 12 Cedar Lane"},
+        config,
+    )
+    preview = graph.get_state(config).tasks[0].interrupts[0].value
+    assert preview["kind"] == "profile_update_confirmation"
+    assert preview["changes"] == {"address": "12 Cedar Lane"}
+    assert container.employee_repo.get_employee("E1001") == before
+
+
+def test_optional_holiday_application_is_unavailable_in_chat() -> None:
+    container = make_container()
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "optional-holiday-disabled"}}
+    result = graph.invoke({"employee_id": "E1001", "message": "Apply for leave tomorrow"}, config)
+    assert "Optional Holiday" not in result["response"]
+    for message in ("optional holiday", "Can you apply for Optional Holiday tomorrow?"):
+        result = graph.invoke({"message": message}, config)
+        assert "I don't support applying for **Optional Holiday**" in result["response"]
+        assert not graph.get_state(config).tasks

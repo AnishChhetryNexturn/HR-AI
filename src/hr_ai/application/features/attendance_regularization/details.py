@@ -6,19 +6,50 @@ _TIME = r"\b(\d{1,2})(?::([0-5]\d))\s*(am|pm)?\b|\b(\d{1,2})\s*(am|pm)\b"
 _REASON = r"\b(?:check|clock)(?:\s+me)?[ -]+(in|out)\b"
 
 
+def _normalize_time_words(message: str) -> str:
+    return re.sub(
+        r"(?<=\d)\s+in (?:the )?(morni?n?g|afternoon|evening)\b",
+        lambda match: " am" if match.group(1).startswith("morn") else " pm",
+        message,
+    )
+
+
+def confirms_both_missing(message: str) -> bool:
+    return message.casefold().strip().rstrip(".!?") in {
+        "both",
+        "both punches",
+        "both are missing",
+        "both punches are missing",
+    }
+
+
 def is_follow_up(message: str) -> bool:
-    text = message.casefold().strip().rstrip(".!?")
+    text = _normalize_time_words(message.casefold().strip().rstrip(".!?"))
     return bool(
         re.fullmatch(rf"(?:on )?{_DATE}", text)
         or re.fullmatch(rf"(?:at )?(?:{_TIME})", text)
         or re.fullmatch(rf"(?:forgot to |missed (?:my )?)?{_REASON}", text)
-        or text in {"am", "pm", "both", "both punches", "cancel", "never mind"}
+        or confirms_both_missing(text)
+        or text in {"am", "pm", "cancel", "never mind"}
     )
+
+
+def matches_expected_reply(message: str, awaiting: str) -> bool:
+    text = _normalize_time_words(message.casefold().strip().rstrip(".!?"))
+    if awaiting == "punch_date":
+        return bool(re.fullmatch(rf"(?:on )?{_DATE}", text))
+    if awaiting == "punch_reason":
+        return confirms_both_missing(text) or bool(
+            re.fullmatch(rf"(?:forgot to |missed (?:my )?)?{_REASON}", text)
+        )
+    if awaiting in {"punch_time", "checkout_time"}:
+        return bool(re.fullmatch(rf"(?:at )?(?:{_TIME})", text))
+    return awaiting in {"punch_meridiem", "checkout_meridiem"} and text in {"am", "pm"}
 
 
 def collect_details(message: str, pending: dict[str, str], today: date) -> dict[str, str]:
     details = pending.copy()
-    text = message.casefold().strip()
+    text = _normalize_time_words(message.casefold().strip().rstrip(".!?"))
     reasons = set(re.findall(_REASON, text))
     if len(reasons) == 1:
         details["reason"] = f"Forgot to check-{reasons.pop()}"

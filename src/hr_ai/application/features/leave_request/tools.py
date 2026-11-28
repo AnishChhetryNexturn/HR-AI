@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from hr_ai.application.runtime import RuntimeServices
+from hr_ai.application.structured_chat import LeaveApplication
 from hr_ai.domain.entities.audit import AuditEvent
 from hr_ai.domain.entities.leave import (
     HalfDaySession,
@@ -14,10 +15,14 @@ from hr_ai.domain.entities.leave import (
 )
 from hr_ai.domain.services.leave_calendar import (
     apply_leave_calendar,
+    describe_nonworking_date,
     leave_day_count,
     uses_working_day_calendar,
 )
-from hr_ai.domain.services.leave_policy import validate_leave_request_policy
+from hr_ai.domain.services.leave_policy import (
+    reject_overlapping_leave,
+    validate_leave_request_policy,
+)
 
 _DATE_PATTERN = re.compile(
     r"\b(?:"
@@ -59,6 +64,7 @@ class LeaveDraft:
     leave_type: str | None
     days: list[LeaveDay]
     clarification: str | None = None
+    awaiting: str = ""
 
 
 def parse_leave_draft(message: str, services: RuntimeServices) -> LeaveDraft:
@@ -78,11 +84,13 @@ def parse_leave_draft(message: str, services: RuntimeServices) -> LeaveDraft:
                 [],
                 f"Which leave type and date(s) would you like? Choose from "
                 f"{_leave_type_options(services)}.",
+                "leave_type_or_dates",
             )
         return LeaveDraft(
             None,
             [],
             f"Which leave type would you like? Choose from {_leave_type_options(services)}.",
+            "leave_type",
         )
     if not date_values:
         return LeaveDraft(
@@ -90,6 +98,7 @@ def parse_leave_draft(message: str, services: RuntimeServices) -> LeaveDraft:
             [],
             "What date or date range should I request? You can use YYYY-MM-DD, for example "
             "2026-12-01 to 2026-12-03.",
+            "leave_dates",
         )
 
     half_day = re.search(
@@ -108,6 +117,7 @@ def parse_leave_draft(message: str, services: RuntimeServices) -> LeaveDraft:
                 leave_type,
                 [],
                 "Is that a first-half (morning) or second-half (afternoon) leave?",
+                "leave_session",
             )
 
     duration = LeaveDuration.HALF_DAY if half_day else LeaveDuration.FULL_DAY
@@ -115,6 +125,97 @@ def parse_leave_draft(message: str, services: RuntimeServices) -> LeaveDraft:
         leave_type,
         [LeaveDay(leave_date=value, duration=duration, session=session) for value in date_values],
     )
+
+
+def build_structured_leave_draft(
+    details: LeaveApplication, services: RuntimeServices
+) -> LeaveDraft:
+    leave_type = details.leave_type
+    category = leave_type if leave_type in services.leave_rules.leave_categories else None
+    dates = sorted(set(details.dates))
+    if not category and not dates:
+        return LeaveDraft(
+            None,
+            [],
+            "Which leave type and date(s) would you like? Choose from "
+            f"{_leave_type_options(services)}.",
+            "leave_type_or_dates",
+        )
+    if not category:
+        return LeaveDraft(
+            None,
+            [],
+            f"Which leave type would you like? Choose from {_leave_type_options(services)}.",
+            "leave_type",
+        )
+    if not dates:
+        return LeaveDraft(category, [], "What date or date range should I request?", "leave_dates")
+    if details.duration == LeaveDuration.HALF_DAY and details.session is None:
+        return LeaveDraft(
+            category,
+            [],
+            "Is that a first-half (morning) or second-half (afternoon) leave?",
+            "leave_session",
+        )
+    duration = details.duration or (
+        LeaveDuration.HALF_DAY if details.session else LeaveDuration.FULL_DAY
+    )
+    return LeaveDraft(
+        category,
+        [
+            LeaveDay(
+                leave_date=day,
+                duration=duration,
+                session=details.session if duration == LeaveDuration.HALF_DAY else None,
+            )
+            for day in dates
+        ],
+    )
+
+
+def parse_expected_leave_reply(
+    message: str, awaiting: str, services: RuntimeServices
+) -> dict[str, str | list[str]]:
+    """Read a short answer to the specific question in the current leave draft."""
+    text = re.sub(r"[-_]", " ", message.strip().casefold().rstrip(".!?"))
+    text = re.sub(r"\s+please$", "", text)
+    if awaiting in {"leave_type", "leave_type_or_dates"}:
+        mapping = services.settings.zoho.get("leave_type_names", {})
+        for category in services.leave_rules.leave_categories:
+            mapped = mapping.get(category) if isinstance(mapping, dict) else None
+            names = {category.replace("_", " ")}
+            if isinstance(mapped, str):
+                label = mapped.casefold()
+                names.update({label, label.removesuffix(" leave")})
+            if text in names:
+                return {"leave_type": category}
+    if awaiting == "leave_session":
+        if text in {"first half", "morning", "first"}:
+            return {"duration": "half_day", "session": "first_half"}
+        if text in {"second half", "afternoon", "second"}:
+            return {"duration": "half_day", "session": "second_half"}
+    if awaiting in {"leave_dates", "leave_type_or_dates"} and len(text.split()) <= 12:
+        remaining = message.casefold()
+        for pattern in (_MONTH_RANGE_PATTERN, _DAY_MONTH_RANGE_PATTERN, _DATE_PATTERN):
+            remaining = pattern.sub("", remaining)
+        remaining = re.sub(r"\b(?:day after tomorrow|today|tomorrow)\b", "", remaining)
+        if set(re.findall(r"\b\w+\b", remaining)) - {
+            "on",
+            "for",
+            "from",
+            "to",
+            "through",
+            "until",
+            "till",
+            "and",
+            "please",
+            "the",
+        }:
+            return {}
+        dates, invalid = _parse_dates(message, services)
+        if dates and not invalid and len(dates) <= 31:
+            return {"dates": [day.isoformat() for day in dates]}
+    return {}
 
 
 def _parse_leave_type(message: str, services: RuntimeServices) -> str | None:
@@ -138,6 +239,7 @@ def _leave_type_options(services: RuntimeServices) -> str:
         if isinstance(mappings, dict)
         else category.replace("_", " ").title()
         for category in services.leave_rules.leave_categories
+        if category != "optional_holiday"
     ]
     return ", ".join(names)
 
@@ -290,9 +392,12 @@ def prepare_leave_request(
         limit is not None
         for limit in (rule.max_days_per_month, rule.max_days_per_week, rule.max_days_per_year)
     )
-    existing_requests = services.leave_repo.get_requests(employee_id) if has_quotas else []
+    existing_requests = services.leave_repo.get_requests(employee_id)
     historical_dates = [
-        value for request in existing_requests for value in (request.start_date, request.end_date)
+        value
+        for request in existing_requests
+        if has_quotas
+        for value in (request.start_date, request.end_date)
     ]
     tracking_start = min([request_start, *historical_dates])
     tracking_end = max([request_end, *historical_dates])
@@ -314,6 +419,10 @@ def prepare_leave_request(
     )
     balance = services.leave_repo.get_balance(employee_id, normalized_type)
     eligibility = services.eligibility.evaluate(balance, requested_days)
+    if eligibility["eligible"] is True:
+        reject_overlapping_leave(
+            chargeable_days, existing_requests, mappings if isinstance(mappings, dict) else {}
+        )
     prepared = LeaveRequest(
         employee_id=employee_id,
         leave_type=normalized_type,
@@ -323,6 +432,19 @@ def prepare_leave_request(
         reason=reason.strip() if reason and reason.strip() else None,
         days=chargeable_days,
     )
+    if uses_working_day_calendar(mapped_type):
+        charged = {day.leave_date for day in chargeable_days}
+        excluded = sorted(set(dates) - charged)
+        included = sorted(day for day in charged if day.weekday() >= 5 or day in holidays)
+        notes = []
+        if excluded:
+            labels = ", ".join(describe_nonworking_date(day, holidays) for day in excluded)
+            notes.append(f"Excluded from this request: {labels}.")
+        if included:
+            labels = ", ".join(describe_nonworking_date(day, holidays) for day in included)
+            notes.append(f"Charged under the leave calendar rules: {labels}.")
+        if notes:
+            eligibility["calendar_note"] = " ".join(notes)
     return prepared, balance, eligibility
 
 

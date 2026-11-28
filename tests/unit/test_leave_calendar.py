@@ -52,5 +52,8 @@ def test_earned_leave_excludes_selected_weekends_and_holidays() -> None:
 def test_calendar_based_leave_requires_a_working_date() -> None:
     saturday = LeaveDay(leave_date=date(2026, 11, 21), duration=LeaveDuration.FULL_DAY)
 
-    with pytest.raises(ValueError, match="at least one working day"):
-        apply_leave_calendar([saturday], "Earned Leave", set())
+    monday = LeaveDay(leave_date=date(2026, 11, 23), duration=LeaveDuration.FULL_DAY)
+    with pytest.raises(ValueError, match="at least one working day") as error:
+        apply_leave_calendar([saturday, monday], "Earned Leave", {monday.leave_date})
+    assert "2026-11-21 (Saturday, weekend)" in str(error.value)
+    assert "2026-11-23 (Monday, holiday)" in str(error.value)

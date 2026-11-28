@@ -3,10 +3,32 @@ import re
 from collections.abc import Collection
 from typing import Any
 
-from hr_ai.application.features.attendance_regularization.details import is_follow_up
+from hr_ai.application.attendance import current_attendance_time
+from hr_ai.application.chat_text import (
+    mentions_optional_holiday,
+    starts_new_regularization,
+    wants_fresh_chat,
+    without_acknowledgment,
+)
+from hr_ai.application.features.attendance_regularization.details import (
+    confirms_both_missing,
+    is_follow_up,
+    matches_expected_reply,
+)
+from hr_ai.application.features.leave_request.tools import parse_expected_leave_reply
+from hr_ai.application.features.profile_update.tools import (
+    PROFILE_UPDATE,
+    editable_profile_fields,
+    match_profile_field,
+)
 from hr_ai.application.graph.state import GraphState
-from hr_ai.application.request_history import is_status_follow_up, requested_statuses
+from hr_ai.application.request_history import (
+    bare_request_id,
+    is_status_follow_up,
+    requested_statuses,
+)
 from hr_ai.application.runtime import RuntimeServices
+from hr_ai.application.structured_chat import OPERATIONS, interpret_request
 
 
 def route_intent(
@@ -27,9 +49,87 @@ def route_intent(
     pending = state.get("pending_action", "")
     cleared_draft: dict[str, Any] = {
         "pending_action": "",
+        "awaiting_detail": "",
         "pending_leave_message": "",
         "pending_regularization": {},
+        "structured_leave_draft": {},
     }
+    if wants_fresh_chat(message):
+        return {
+            **cleared_draft,
+            "intent": "out_of_scope",
+            "response": (
+                "I've cleared the chat context and any unfinished draft. "
+                "What would you like to do next?"
+            ),
+            "conversation": [],
+            "leave_conflict_ids": [],
+            "last_submitted_request": {},
+            "previous_request_history": "",
+        }
+    new_regularization = starts_new_regularization(message)
+    if new_regularization:
+        pending = ""
+    normalized = _normalize(message)
+    if (
+        "leave_request" in allowed_intents
+        and mentions_optional_holiday(message)
+        and (pending == "leave_request" or re.search(r"\b(?:apply|submit|book|take)\b", normalized))
+        and not re.search(r"\b(?:cancel|withdraw|revoke)\b", normalized)
+    ):
+        return {"intent": "leave_request", **cleared_draft}
+    if "leave_data" in allowed_intents and re.match(
+        r"how much (?:[a-z]+ ){0,4}leave\b", normalized
+    ):
+        return {"intent": "leave_data", **cleared_draft}
+    if "profile_update" in allowed_intents:
+        profile_request = PROFILE_UPDATE.fullmatch(without_acknowledgment(message).strip())
+        if profile_request and (
+            match_profile_field(profile_request["field"], editable_profile_fields(services))
+            or (
+                re.match(r"(?:update|edit|change) my ", normalized)
+                and not re.match(
+                    r"(?:leave|attendance|regulari[sz]ation|check in|check out)\b",
+                    profile_request["field"].casefold(),
+                )
+            )
+        ):
+            return {"intent": "profile_update", **cleared_draft}
+        if pending == "profile_update" and (
+            match_profile_field(message, editable_profile_fields(services))
+            or normalized in {"cancel", "never mind"}
+            or re.match(r"^(?:to|as|is)\s+", message, re.IGNORECASE)
+            or (
+                state.get("awaiting_detail") == "phone"
+                and re.fullmatch(r"[+\d(). -]+", message.strip())
+            )
+        ):
+            return {"intent": "profile_update"}
+    typed_id = bare_request_id(message)
+    if (
+        "request_status" in allowed_intents
+        and typed_id
+        and (
+            pending == "request_status"
+            or typed_id in state.get("leave_conflict_ids", [])
+            or typed_id == state.get("last_submitted_request", {}).get("id")
+        )
+    ):
+        return (
+            {"intent": "request_status"}
+            if pending == "request_status"
+            else {"intent": "request_status", **cleared_draft}
+        )
+    if (
+        "request_status" in allowed_intents
+        and re.search(r"\b(?:approval|status|has .+ been approved|is .+ approved)\b", normalized)
+        and re.search(
+            r"\b(?:(?:this|that|the last|my last) request|request (?:id )?\d+|"
+            r"(?:this|that|it) (?:been )?approved)\b",
+            normalized,
+        )
+    ):
+        return {"intent": "request_status", **cleared_draft}
     if is_status_follow_up(message):
         history = state.get("previous_request_history", "")
         if history in {"leave_data", "attendance_regularization"} and history in allowed_intents:
@@ -41,22 +141,111 @@ def route_intent(
             "pending_leave_message": "",
             "pending_regularization": {},
         }
-    if requested_statuses(message):
-        normalized = _normalize(message)
-        if re.search(
-            r"\b(?:show|list|view|check|see|find|requests?)\b", normalized
-        ) and not re.search(r"\b(?:apply|submit|create|file|cancel)\b", normalized):
-            if (
-                re.search(r"\bregulari[sz]ation\b", normalized)
-                and "attendance_regularization" in allowed_intents
-            ):
-                return {"intent": "attendance_regularization", **cleared_draft}
-            if re.search(r"\bleave\b", normalized) and "leave_data" in allowed_intents:
-                return {"intent": "leave_data", **cleared_draft}
+    if requested_statuses(message) and (
+        re.search(r"\b(?:show|list|view|check|see|find|requests?)\b", normalized)
+        and not re.search(r"\b(?:apply|submit|create|file|cancel)\b", normalized)
+    ):
+        if (
+            re.search(r"\bregulari[sz]ation\b", normalized)
+            and "attendance_regularization" in allowed_intents
+        ):
+            return {"intent": "attendance_regularization", **cleared_draft}
+        if re.search(r"\bleave\b", normalized) and "leave_data" in allowed_intents:
+            return {"intent": "leave_data", **cleared_draft}
 
     if (
         pending == "attendance_regularization"
         and pending in allowed_intents
+        and state.get("awaiting_detail", "") in {"", "punch_reason"}
+        and confirms_both_missing(message)
+    ):
+        return {"intent": pending}
+    awaiting = "" if new_regularization else state.get("awaiting_detail", "")
+    if (
+        pending == "request_status"
+        and "request_status" in allowed_intents
+        and (
+            normalized
+            in {
+                "leave",
+                "leave request",
+                "regularization",
+                "regularisation",
+                "attendance regularization",
+            }
+        )
+    ):
+        return {"intent": "request_status"}
+    if (
+        pending == "attendance_regularization"
+        and pending in allowed_intents
+        and (matches_expected_reply(message, awaiting) or normalized in {"cancel", "never mind"})
+    ):
+        return {"intent": pending}
+    if pending == "leave_request" and pending in allowed_intents:
+        reply = parse_expected_leave_reply(message, awaiting, services)
+        if reply:
+            if state.get("structured_leave_draft"):
+                return {
+                    "intent": pending,
+                    "structured_operation": {"operation": "leave.apply", **reply},
+                }
+            leave_type = reply.get("leave_type")
+            session = reply.get("session")
+            if isinstance(leave_type, str):
+                return {"intent": pending, "message": leave_type.replace("_", " ")}
+            if isinstance(session, str):
+                return {"intent": pending, "message": session.replace("_", " ")}
+            return {"intent": pending}
+
+    direct_match = _match_direct_example(message, all_intents)
+    if (
+        services.settings.adapters.get("llm_provider") == "gemini"
+        and not (
+            direct_match
+            and (direct_match[0] not in allowed_intents or direct_match[0] == "welcome")
+        )
+        and normalized not in {"cancel", "never mind"}
+        and pending != "leave_cancel"
+    ):
+        recent_turns = state.get("conversation", [])
+        limit = services.settings.conversation_history_limit
+        decision = interpret_request(
+            services,
+            message,
+            current_attendance_time(services).date(),
+            set(allowed_intents),
+            {
+                "pending_workflow": pending,
+                "awaiting_detail": awaiting,
+                "leave_draft": state.get("structured_leave_draft", {})
+                if pending == "leave_request"
+                else {},
+                "regularization_draft": state.get("pending_regularization", {})
+                if pending == "attendance_regularization"
+                else {},
+                "last_request_service": state.get("last_submitted_request", {}).get("service"),
+                "recent_history": recent_turns[-limit:] if limit and not new_regularization else [],
+            },
+        )
+        if decision is not None:
+            intent = OPERATIONS[decision.operation]
+            carry = pending and intent == pending
+            return {
+                **({} if carry else cleared_draft),
+                "intent": intent,
+                "structured_operation": decision.model_dump(
+                    mode="json", exclude_none=True, exclude_unset=True
+                ),
+            }
+
+    if new_regularization and "attendance_regularization" in allowed_intents:
+        return {"intent": "attendance_regularization", **cleared_draft}
+
+    if (
+        pending == "attendance_regularization"
+        and pending in allowed_intents
+        and not awaiting
         and is_follow_up(message)
     ):
         return {"intent": pending}
@@ -68,7 +257,6 @@ def route_intent(
             "pending_leave_message": "",
             "pending_regularization": {},
         }
-    direct_match = _match_direct_example(message, all_intents)
     if direct_match is not None:
         intent, config = direct_match
         if intent in allowed_intents:
@@ -125,8 +313,19 @@ def route_intent(
         f"\nCONVERSATION_HISTORY: {json.dumps(recent_history, ensure_ascii=False)}"
         f"\nCURRENT_USER_MESSAGE_JSON: {json.dumps({'message': state['message']})}"
     )
-    intent = services.llm.generate("router", prompt).strip()
-    resolved_intent = intent if intent in allowed_intents else "out_of_scope"
+    raw_intent = services.llm.generate("router", prompt).strip()
+    try:
+        legacy_decision = json.loads(raw_intent)
+    except json.JSONDecodeError:
+        legacy_decision = raw_intent  # Support existing providers that return a plain intent.
+    legacy_intent = (
+        legacy_decision.get("intent") if isinstance(legacy_decision, dict) else legacy_decision
+    )
+    resolved_intent = (
+        legacy_intent
+        if isinstance(legacy_intent, str) and legacy_intent in allowed_intents
+        else "out_of_scope"
+    )
     return {
         "intent": resolved_intent,
         "pending_action": (pending if resolved_intent == pending else ""),
@@ -174,7 +373,7 @@ def _match_direct_example(
     message: str,
     intents: dict[str, Any],
 ) -> tuple[str, dict[str, Any]] | None:
-    normalized_message = _normalize(message)
+    normalized_message = _normalize(without_acknowledgment(message))
     for intent, config in intents.items():
         if not isinstance(config, dict):
             continue

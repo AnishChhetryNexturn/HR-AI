@@ -242,6 +242,15 @@ class ZohoLeaveRepository:
                 "Zoho accepted the leave request, but its saved dates or half-day sessions "
                 "did not match the confirmed request. Check Zoho before retrying."
             )
+        expected_reason = (request.reason or "").strip()
+        if (
+            submitted.leave_type.strip().casefold() != mapped_name.strip()
+            or (submitted.reason or "").strip() != expected_reason
+        ):
+            raise RuntimeError(
+                "Zoho accepted the leave request, but the saved leave type or reason "
+                "did not match the confirmed request. Check Zoho before retrying."
+            )
         return submitted
 
     def cancel_request(self, employee_id: str, request_id: str) -> LeaveRequest:
