@@ -180,6 +180,18 @@ intents:
       - show my leave history
       - leave request status
       - what is the status of my leave request
+  profile_lookup:
+    examples:
+      - show me my profile
+      - what details are on my employee record
+      - show my work email
+    exact_examples:
+      - my profile
+      - show my profile
+      - show me my profile
+      - show my profile details
+      - what all profile details you have
+      - what profile details do you have
   profile_update:
     examples:
       - update my phone number

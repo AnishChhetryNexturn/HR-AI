@@ -52,7 +52,12 @@ def response_formatter(state: GraphState) -> dict[str, Any]:
     conversation.extend(
         [
             {"role": "user", "content": state.get("original_message", state.get("message", ""))},
-            {"role": "assistant", "content": response},
+            {
+                "role": "assistant",
+                "content": "Displayed the signed-in employee's profile."
+                if state.get("intent") == "profile_lookup"
+                else response,
+            },
         ]
     )
     return {

@@ -602,6 +602,87 @@ def test_profile_update_guides_field_choice_and_collects_phone_number() -> None:
         assert container.employee_repo.get_employee("E1001").attributes["phone"] == original
 
 
+def test_profile_update_answers_with_only_zoho_mapped_editable_fields() -> None:
+    container = build_container()
+    container.settings.adapters["employee_repo"] = "zoho_people"
+    container.settings.zoho["profile_update_fields"] = {"phone": "Mobile", "email": "Email"}
+    container.settings.adapters["llm_provider"] = "gemini"
+    model = FakeLLM({"router": '{"operation":"profile.read"}'})
+    container.llm = model
+    employee = container.employee_repo.get_employee("E1001")
+    with TestClient(create_app(container)) as client:
+        thread = {"thread_id": "profile-update-permissions"}
+        for message, denied in (
+            ("what all details can you update on my profile", False),
+            ("Could you update my address to 12 Oak Lane?", True),
+            ("Change work email to new@example.test", True),
+        ):
+            reply = client.post("/chat", json={**thread, "message": message}).json()
+            assert reply["intent"] == "profile_update"
+            assert ("don't have permission" in reply["response"]) is denied
+            assert "**phone number**" in reply["response"]
+            assert "**address**" not in reply["response"]
+            assert employee.email not in reply["response"]
+            assert not reply["interrupts"]
+    assert not model.calls
+    assert container.employee_repo.get_employee("E1001") == employee
+
+
+def test_chat_profile_lookup_uses_signed_in_employee_and_gemini_field() -> None:
+    container = build_container()
+    employee = container.employee_repo.get_employee("E1001")
+    container.settings.adapters["llm_provider"] = "gemini"
+    model = FakeLLM({"router": '{"operation":"profile.read","field":"department"}'})
+    container.llm = model
+    with TestClient(create_app(container)) as client:
+        thread = {"thread_id": "profile-lookup"}
+        result = client.post(
+            "/chat", json={**thread, "message": "what all profile details you have"}
+        ).json()
+        assert result["intent"] == "profile_lookup"
+        assert employee.name in result["response"]
+        assert employee.email in result["response"]
+        assert not result["interrupts"]
+        assert not model.calls
+
+        result = client.post(
+            "/chat", json={**thread, "message": "Which team am I assigned to?"}
+        ).json()
+        assert result["intent"] == "profile_lookup"
+        assert employee.department in result["response"]
+        assert employee.email not in result["response"]
+        assert not result["interrupts"]
+        assert employee.email not in model.calls[0][1]
+        assert container.employee_repo.get_employee("E1001") == employee
+
+
+def test_configured_chat_prompts_route_directly_even_with_gemini_enabled() -> None:
+    container = build_container()
+    container.settings.adapters["llm_provider"] = "gemini"
+    model = FakeLLM({"router": '{"operation":"out_of_scope"}'})
+    container.llm = model
+    with TestClient(create_app(container)) as client:
+        for message, intent in (
+            ("Apply my leave", "leave_request"),
+            ("How much leave do I have?", "leave_data"),
+            ("How much annual leave do I have?", "leave_data"),
+            ("Check my leave", "leave_data"),
+            ("Show my leave requests", "leave_data"),
+            ("Show my attendance status", "attendance_status"),
+            ("Apply for regularization", "attendance_regularization"),
+            ("Update my phone number", "profile_update"),
+        ):
+            result = client.post(
+                "/chat", json={"thread_id": f"direct-{message}", "message": message}
+            ).json()
+            assert result["intent"] == intent
+            if intent == "leave_request":
+                assert "leave type" in result["response"]
+                assert "date" in result["response"]
+                assert not result["interrupts"]
+    assert not model.calls
+
+
 def test_greeting_keeps_hr_request_and_confirmation_flow() -> None:
     with TestClient(create_app(build_container())) as client:
         for message in ("Hi, check my leave", "hi show me my leave balance"):

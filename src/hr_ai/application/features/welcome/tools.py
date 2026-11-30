@@ -29,6 +29,8 @@ def welcome_message(services: RuntimeServices, employee_name: str) -> str:
         capabilities.append(
             "**Regularization** - Review and submit corrections for missed punches."
         )
+    if features.get("profile_lookup", False):
+        capabilities.append("**My profile** - See the details on your employee profile.")
     if features.get("profile_update", False):
         capabilities.append("**Profile** - Review and confirm changes to your contact details.")
     if not capabilities:
