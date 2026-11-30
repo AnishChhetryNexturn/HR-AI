@@ -941,7 +941,7 @@
         let resumePayload = { approved: true };
         if (interrupt.kind === "profile_update_confirmation") {
           const changes = interrupt.changes && typeof interrupt.changes === "object"
-            ? Object.entries(interrupt.changes).map(([key, value]) => `${key.replaceAll("_", " ")}: ${value}`).join("\n")
+            ? Object.entries(interrupt.changes).map(([key, value]) => `${(interrupt.labels?.[key] || key.replaceAll("_", " "))}: ${value}`).join("\n")
             : "Review the proposed change.";
           message.textContent = `Please confirm this profile update:\n${changes}`;
           approvalText = "Confirm update";
@@ -996,7 +996,9 @@ Reason: ${reason}`;
           if (isRegularization) state.regularizationChatBox = null;
           appendMessage("assistant", result.response || (payload.approved ? "Update confirmed." : "Update cancelled."));
           if (isRegularization) return;
-          showNotice(payload.approved ? "Confirmed action completed." : "No changes made.");
+          if (interrupt.kind !== "profile_update_confirmation") {
+            showNotice(payload.approved ? "Confirmed action completed." : "No changes made.");
+          }
           if (interrupt.kind === "leave_request_confirmation") {
             await refreshHrData();
           } else {

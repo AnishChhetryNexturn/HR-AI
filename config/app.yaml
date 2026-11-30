@@ -46,11 +46,18 @@ zoho:
     manager_id: Reporting_To
     phone: Mobile
     address: Permanent_Address
+    nickname: Nick_Name
+    work_phone: Work_phone
+    present_address: Present_Address
+    personal_email: Other_Email
     emergency_contact: Emergency_Contact
   profile_update_fields:
     phone: Mobile
     address: Permanent_Address
-    emergency_contact: Emergency_Contact
+    nickname: Nick_Name
+    work_phone: Work_phone
+    present_address: Present_Address
+    personal_email: Other_Email
   # Zoho leave labels must match the names configured in the organization.
   leave_type_names:
     bereavement: Bereavement Leave

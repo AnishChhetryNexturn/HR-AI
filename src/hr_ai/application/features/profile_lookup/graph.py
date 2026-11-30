@@ -1,5 +1,6 @@
 from typing import Any
 
+from hr_ai.application.features.profile_update.tools import PROFILE_FIELD_LABELS
 from hr_ai.application.graph.state import GraphState
 from hr_ai.application.registry import build_feature_subgraph
 from hr_ai.application.runtime import RuntimeServices
@@ -15,8 +16,10 @@ def build_graph(_services: RuntimeServices) -> Any:
             "department": ("Department", employee.department),
             "job_title": ("Job title", employee.job_title),
             "manager_id": ("Manager ID", employee.manager_id),
-            "phone": ("Phone number", employee.attributes.get("phone")),
-            "address": ("Address", employee.attributes.get("address")),
+            **{
+                key: (label.capitalize(), employee.attributes.get(key))
+                for key, label in PROFILE_FIELD_LABELS.items()
+            },
             "emergency_contact": (
                 "Emergency contact", employee.attributes.get("emergency_contact")
             ),
