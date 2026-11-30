@@ -1,4 +1,4 @@
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from hr_ai.domain.entities.employee import Employee
 
@@ -12,12 +12,19 @@ class GraphState(TypedDict, total=False):
     original_message: str
     greeting: str
     intent: str
+    structured_operation: dict[str, Any]
+    structured_leave_draft: dict[str, Any]
     response: str
     citations: list[str]
     grounding_passed: bool
     pending_changes: dict[str, str]
+    leave_conflict_ids: list[str]
+    last_submitted_request: dict[str, str]
     request_history: str
     previous_request_history: str
+    awaiting_detail: str
+    pending_status_id: str
+    pending_status_service: str
     pending_action: str
     pending_leave_message: str
     pending_regularization: dict[str, str]

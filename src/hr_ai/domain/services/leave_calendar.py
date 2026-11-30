@@ -13,6 +13,15 @@ def uses_working_day_calendar(leave_type: str) -> bool:
     return normalized_type in _WORKING_DAY_LEAVE_TYPES
 
 
+def describe_nonworking_date(day: date, holidays: set[date]) -> str:
+    reasons = []
+    if day.weekday() >= 5:
+        reasons.append("weekend")
+    if day in holidays:
+        reasons.append("holiday")
+    return f"{day:%Y-%m-%d} ({day:%A}, {' and '.join(reasons)})"
+
+
 def apply_leave_calendar(
     days: list[LeaveDay], leave_type: str, holidays: set[date]
 ) -> list[LeaveDay]:
@@ -26,7 +35,9 @@ def apply_leave_calendar(
 
     working_days = [day for day in days if not is_day_off(day.leave_date)]
     if not working_days:
-        raise ValueError("Select at least one working day for this leave request.")
+        labels = ", ".join(describe_nonworking_date(day.leave_date, holidays) for day in days)
+        explanation = f"These dates are non-working days: {labels}. " if labels else ""
+        raise ValueError(explanation + "Select at least one working day for this leave request.")
 
     chargeable_days = list(working_days)
     if normalized_type in _BRIDGED_LEAVE_TYPES:

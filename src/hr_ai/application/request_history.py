@@ -72,3 +72,8 @@ def is_status_follow_up(message: str) -> bool:
 
 def status_label(filters: set[str]) -> str:
     return " or ".join(sorted(filters))
+
+
+def bare_request_id(message: str) -> str | None:
+    match = re.fullmatch(r"\s*#?((?:[A-Za-z]+-)?\d[\w-]{0,63})[.?!]?\s*", message)
+    return match.group(1) if match else None

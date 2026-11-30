@@ -13,6 +13,14 @@ class ConflictError(DomainError):
     """Requested operation conflicts with existing state."""
 
 
+class LeaveOverlapError(ConflictError):
+    """A leave preview overlaps employee-owned requests."""
+
+    def __init__(self, message: str, request_ids: list[str]) -> None:
+        super().__init__(message)
+        self.request_ids = request_ids
+
+
 class RuleConfigurationError(DomainError):
     """Business rules are missing or invalid."""
 

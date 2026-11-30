@@ -44,6 +44,7 @@ def test_zoho_leave_submission_sends_full_day_dates_and_reason() -> None:
                         "to_date": "02-Dec-2026",
                         "approval_status": "PENDING",
                         "days": saved_request["days"],
+                        "reason": saved_request["reason"],
                     },
                 },
             )
@@ -59,6 +60,7 @@ def test_zoho_leave_submission_sends_full_day_dates_and_reason() -> None:
             )
         body = parse_qs(request.content.decode())
         saved_request["days"] = json.loads(body["days"][0])
+        saved_request["reason"] = body["reason"][0]
         return httpx.Response(200, json={"status": "success", "data": {"id": "1001"}})
 
     http_client = httpx.Client(transport=httpx.MockTransport(respond))

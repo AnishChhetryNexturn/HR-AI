@@ -54,3 +54,12 @@ class RegularizationHistoryRepository(Protocol):
     def get_regularization_requests(
         self, employee_id: str, start: date, end: date
     ) -> list[RegularizationRequest]: ...
+
+
+@runtime_checkable
+class RegularizationStatusRepository(Protocol):
+    """Read one employee-owned regularization request."""
+
+    def get_regularization_request(
+        self, employee_id: str, request_id: str
+    ) -> RegularizationRequest: ...

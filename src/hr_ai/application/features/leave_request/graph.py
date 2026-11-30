@@ -4,8 +4,10 @@ from typing import Any
 
 from langgraph.types import interrupt
 
+from hr_ai.application.chat_text import is_capability_question, mentions_optional_holiday
 from hr_ai.application.features.leave_request.tools import (
     _organization_today,
+    build_structured_leave_draft,
     parse_leave_date_mentions,
     parse_leave_draft,
     prepare_leave_request,
@@ -14,9 +16,10 @@ from hr_ai.application.features.leave_request.tools import (
 from hr_ai.application.graph.state import GraphState
 from hr_ai.application.registry import build_feature_subgraph
 from hr_ai.application.runtime import RuntimeServices
+from hr_ai.application.structured_chat import LeaveApplication
 from hr_ai.domain.entities.audit import AuditEvent
 from hr_ai.domain.entities.leave import LeaveDay, LeaveRequest
-from hr_ai.domain.errors import ConflictError, NotFoundError
+from hr_ai.domain.errors import ConflictError, LeaveOverlapError, NotFoundError
 
 _CANCELLABLE_STATUSES = {
     "pending",
@@ -31,22 +34,69 @@ def build_graph(services: RuntimeServices) -> Any:
     def execute(state: GraphState) -> dict[str, Any]:
         prior_message = state.get("pending_leave_message", "")
         combined_message = f"{prior_message} {state['message']}".strip()
-        if state.get("pending_action") == "leave_cancel" or _is_cancel_request(state["message"]):
+        operation = state.get("structured_operation", {})
+        if (
+            state.get("pending_action") == "leave_cancel"
+            or operation.get("operation") == "leave.cancel"
+            or _is_cancel_request(state["message"])
+        ):
             return _handle_leave_cancellation(services, state, combined_message)
 
-        draft = parse_leave_draft(combined_message, services)
+        details = (
+            state.get("structured_leave_draft", {})
+            if state.get("pending_action") == "leave_request"
+            else {}
+        )
+        if operation.get("operation") == "leave.apply" or details:
+            if operation.get("operation") == "leave.apply":
+                details = {**details, **operation}
+            structured = LeaveApplication.model_validate(details)
+            draft = build_structured_leave_draft(structured, services)
+        else:
+            draft = parse_leave_draft(combined_message, services)
+        if (
+            draft.leave_type == "optional_holiday"
+            or mentions_optional_holiday(combined_message)
+            or mentions_optional_holiday(str(details.get("leave_type", "")))
+        ):
+            return {
+                "response": (
+                    "I don't support applying for **Optional Holiday** through chat right now."
+                ),
+                "pending_action": "",
+                "pending_leave_message": "",
+                "structured_leave_draft": {},
+            }
+        if (
+            details.get("leave_type")
+            and details["leave_type"] not in services.leave_rules.leave_categories
+        ):
+            return {
+                "response": "I don't support applying for that leave type through chat right now. "
+                + (draft.clarification or "Please choose a supported leave type."),
+                "pending_action": "leave_request",
+                "awaiting_detail": "leave_type",
+                "pending_leave_message": combined_message,
+                "structured_leave_draft": {
+                    key: value for key, value in details.items() if key != "leave_type"
+                },
+            }
         if draft.clarification:
             intro = (
                 "Yes, I can help you apply for leave. I'll ask you to confirm before submitting. "
-                if not prior_message
-                and state["message"].lower().startswith(("can you ", "could you "))
+                if not prior_message and is_capability_question(state["message"])
                 else ""
             )
+            if details.get("dates") and not prior_message:
+                dates = ", ".join(_format_date(date.fromisoformat(day)) for day in details["dates"])
+                intro += f"I read your requested date(s) as **{dates}**. "
             invalid_date = draft.clarification.startswith("I couldn't read")
             return {
                 "response": intro + draft.clarification,
                 "pending_action": "" if invalid_date else "leave_request",
+                "awaiting_detail": "" if invalid_date else draft.awaiting,
                 "pending_leave_message": "" if invalid_date else combined_message,
+                "structured_leave_draft": {} if invalid_date else details,
             }
 
         try:
@@ -56,7 +106,14 @@ def build_graph(services: RuntimeServices) -> Any:
                 draft.leave_type or "",
                 draft.days,
             )
-        except ValueError as exc:
+        except LeaveOverlapError as exc:
+            return {
+                "response": str(exc),
+                "leave_conflict_ids": exc.request_ids,
+                "pending_action": "",
+                "pending_leave_message": "",
+            }
+        except (ConflictError, ValueError) as exc:
             return {
                 "response": str(exc),
                 "pending_action": "",
@@ -87,8 +144,7 @@ def build_graph(services: RuntimeServices) -> Any:
                 "kind": "leave_request_confirmation",
                 **(
                     {"intro": "Yes, I can help you apply for leave. Review the details below."}
-                    if not prior_message
-                    and state["message"].lower().startswith(("can you ", "could you "))
+                    if not prior_message and is_capability_question(state["message"])
                     else {}
                 ),
                 "leave_type": leave_name,
@@ -96,6 +152,11 @@ def build_graph(services: RuntimeServices) -> Any:
                 "end_date": prepared.end_date.isoformat(),
                 "requested_days": prepared.requested_days,
                 "available_days": eligibility["available_days"],
+                **(
+                    {"calendar_note": eligibility["calendar_note"]}
+                    if "calendar_note" in eligibility
+                    else {}
+                ),
                 "days": expected_days,
             }
         )
@@ -131,6 +192,12 @@ def build_graph(services: RuntimeServices) -> Any:
             }
         return {
             "response": _submission_message(submitted, leave_name),
+            "leave_conflict_ids": [],
+            **(
+                {"last_submitted_request": {"service": "leave", "id": submitted.request_id}}
+                if submitted.request_id
+                else {}
+            ),
             "pending_action": "",
             "pending_leave_message": "",
         }

@@ -82,6 +82,7 @@ class LeavePreviewResponse(BaseModel):
     available_days: float
     eligible: bool
     reason: str
+    calendar_note: str = ""
 
 
 # class AttendancePunchRequest(BaseModel):

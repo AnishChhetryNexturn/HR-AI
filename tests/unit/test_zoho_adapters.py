@@ -448,7 +448,8 @@ def test_regularization_submits_self_service_payload_and_verifies_request() -> N
     assert calls == ["records", "getExistingRecords", "addData", "records", "records"]
 
 
-def test_week_regularization_uses_full_window_and_only_selected_dates() -> None:
+@pytest.mark.parametrize("applied", [None, True, False])
+def test_week_regularization_uses_full_window_and_verifies_approval(applied: bool | None) -> None:
     window = RegularizationRange(
         period="Week", start_date=date(2025, 1, 5), end_date=date(2025, 1, 11)
     )
@@ -463,9 +464,27 @@ def test_week_regularization_uses_full_window_and_only_selected_dates() -> None:
         for day in dates
     ]
     submitted = False
+    attendance_reads = 0
 
     def respond(request: httpx.Request) -> httpx.Response:
-        nonlocal submitted
+        nonlocal submitted, attendance_reads
+        if request.url.path.endswith("/attendance/entries"):
+            attendance_reads += 1
+            return httpx.Response(
+                200,
+                json={
+                    "status": "success",
+                    "data": [
+                        {
+                            "employee": {"zoho_id": "zoho-record-1"},
+                            "origin_day": day.strftime("%d-%b-%Y"),
+                            "punch_in": {"punch": day.strftime("%d-%b-%Y 09:00 AM")},
+                            "punch_out": {"punch": day.strftime("%d-%b-%Y 05:00 PM")},
+                        }
+                        for day in (dates if applied else dates[:1])
+                    ],
+                },
+            )
         if request.method == "GET":
             assert request.url.params["fromdate"] == "2025-01-05"
             assert request.url.params["todate"] == "2025-01-11"
@@ -474,7 +493,7 @@ def test_week_regularization_uses_full_window_and_only_selected_dates() -> None:
                     {
                         "recordId": "123",
                         "employeeErecno": "zoho-record-1",
-                        "approvalStatus": "Waiting for approval",
+                        "approvalStatus": "Waiting for approval" if applied is None else "Approved",
                         "regDetails": [
                             {
                                 "date": day.strftime("%d-%b-%Y"),
@@ -509,6 +528,11 @@ def test_week_regularization_uses_full_window_and_only_selected_dates() -> None:
     client, http_client = _client(httpx.MockTransport(respond))
     with http_client:
         repository = ZohoAttendanceRepository(client, set(), set(), set())
-        result = repository.submit_regularization("E1001", corrections, window=window)
-        assert result.request_id == "123"
-        assert set(result.corrections) == set(dates)
+        if applied is False:
+            with pytest.raises(ConflictError, match="could not verify that the attendance punches"):
+                repository.submit_regularization("E1001", corrections, window=window)
+        else:
+            result = repository.submit_regularization("E1001", corrections, window=window)
+            assert result.request_id == "123"
+            assert set(result.corrections) == set(dates)
+    assert attendance_reads == int(applied is not None)

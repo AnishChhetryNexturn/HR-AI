@@ -79,6 +79,7 @@ features:
   attendance_action: false
   attendance_status: true
   attendance_regularization: true
+  request_status: true
   profile_update: true
   policy_qa: true
   out_of_scope: true

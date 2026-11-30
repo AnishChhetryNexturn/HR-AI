@@ -450,6 +450,7 @@
           ? `<label class="confirmation-check"><input name="confirmed" type="checkbox" required><span>I confirm these chargeable dates and authorize submission to Zoho People for approval.</span></label><button class="action-button" id="submit-leave" type="submit">Submit confirmed request</button>`
           : `<p role="alert">${safe(preview.reason)}</p>`;
         review.innerHTML = `<strong>${preview.eligible ? "Review before submitting" : "Unable to submit this request"}</strong>
+          ${preview.calendar_note ? `<p>${safe(preview.calendar_note)}</p>` : ""}
           <p>${safe(preview.requested_days)} day(s) requested · ${safe(preview.available_days)} day(s) available</p>
           <div class="request-list">${chargedDates}</div>${eligibility}`;
         review.hidden = false;
@@ -913,10 +914,11 @@
         bindRegularization(form, (payload) =>
           resumeChat({ ...payload, approved: true }, box, interrupt));
         if (interrupt.draft) {
-          const { worked_date, reason, missing_time } = interrupt.draft;
+          const { worked_date, reason, missing_time, check_out_time } = interrupt.draft;
           form.elements.worked_date.value = worked_date;
           form.elements.reason.value = reason;
-          form.elements.missing_time.value = missing_time;
+          form.elements.missing_time.value = missing_time || "";
+          if (check_out_time) form.elements.check_out_time.value = check_out_time;
         }
         cancel.addEventListener("click", () => resumeChat({ approved: false }, box, interrupt));
         state.regularizationChatBox = box;
@@ -924,7 +926,7 @@
         log.append(box);
         log.scrollTop = log.scrollHeight;
         updateChatRegularizationControls();
-        if (interrupt.draft) form.requestSubmit();
+        if (interrupt.draft?.missing_time) form.requestSubmit();
       }
       function addConfirmation(interrupt) {
         if (interrupt.kind === "regularization_confirmation") {
@@ -943,6 +945,16 @@
             : "Review the proposed change.";
           message.textContent = `Please confirm this profile update:\n${changes}`;
           approvalText = "Confirm update";
+        } else if (interrupt.kind === "regularization_preview_confirmation") {
+          const { worked_date, check_in, check_out, reason } = interrupt.expected;
+          message.textContent = `Review your attendance correction
+
+Date: ${worked_date}
+Check-in: ${check_in.slice(0, 5)}
+Check-out: ${check_out.slice(0, 5)}
+Reason: ${reason}`;
+          approvalText = "Confirm and submit";
+          resumePayload = { approved: true, confirmed: true, expected: interrupt.expected };
         } else if (interrupt.kind === "leave_request_confirmation") {
           const selectedDays = (interrupt.days || []).map((day) => {
             const duration = day.duration === "half_day"
@@ -950,7 +962,7 @@
               : "Full day";
             return `${day.leave_date}: ${duration}`;
           }).join("\n");
-          message.textContent = `Submit ${interrupt.leave_type} for ${interrupt.requested_days} day(s)?\nAvailable: ${interrupt.available_days} day(s)\n${selectedDays}`;
+          message.textContent = `Submit ${interrupt.leave_type} for ${interrupt.requested_days} day(s)?\nAvailable: ${interrupt.available_days} day(s)\n${selectedDays}${interrupt.calendar_note ? `\n\n${interrupt.calendar_note}` : ""}`;
           approvalText = "Submit leave request";
           resumePayload.expected_days = interrupt.days || [];
         } else {
@@ -973,7 +985,8 @@
         state.busy = true;
         updateRestartChatButton();
         let resumeRequested = false;
-        const isRegularization = interrupt.kind === "regularization_confirmation";
+        const isRegularization = interrupt.kind === "regularization_confirmation"
+          || interrupt.kind === "regularization_preview_confirmation";
         confirmationBox.querySelectorAll("button").forEach((button) => { button.disabled = true; });
         try {
           resumeRequested = true;

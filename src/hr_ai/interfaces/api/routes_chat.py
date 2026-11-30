@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langgraph.types import Command
 
+from hr_ai.application.chat_text import starts_new_regularization, wants_fresh_chat
 from hr_ai.application.features.welcome.tools import welcome_message
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import ChatRequest, ChatResponse
@@ -39,11 +40,33 @@ def chat(
     thread_owner = snapshot.values.get("employee_id")
     if thread_owner is not None and thread_owner != employee_id:
         raise HTTPException(status_code=403, detail="This conversation belongs to another employee")
+    pending = [item.value for task in snapshot.tasks for item in task.interrupts]
     if body.resume_payload is not None:
+        if body.message:
+            raise HTTPException(
+                status_code=422, detail="Send a message or a confirmation separately."
+            )
+        if not pending:
+            raise HTTPException(status_code=409, detail="There is no pending confirmation.")
         result: dict[str, Any] = graph.invoke(Command(resume=body.resume_payload), config)
     else:
         if not body.message:
             raise HTTPException(status_code=422, detail="A message is required to start a turn")
+        if pending:
+            replace_preview = starts_new_regularization(body.message) and all(
+                isinstance(item, dict)
+                and item.get("kind")
+                in {"regularization_confirmation", "regularization_preview_confirmation"}
+                for item in pending
+            )
+            if wants_fresh_chat(body.message) or replace_preview:
+                graph.invoke(Command(resume={"approved": False}), config)
+            else:
+                return ChatResponse(
+                    thread_id=body.thread_id,
+                    response="Review the pending preview and choose Confirm or Cancel to continue.",
+                    interrupts=pending,
+                )
         result = graph.invoke(
             {"employee_id": employee_id, "message": body.message},
             config,

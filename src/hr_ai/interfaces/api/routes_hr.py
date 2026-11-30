@@ -187,6 +187,8 @@ def _prepare_leave_request(
             start_date=body.start_date,
             end_date=body.end_date,
         )
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -212,6 +214,7 @@ def preview_leave_request(
         available_days=balance.available_days,
         eligible=bool(eligibility["eligible"]),
         reason=str(eligibility["reason"]),
+        calendar_note=str(eligibility.get("calendar_note", "")),
     )
 
 
