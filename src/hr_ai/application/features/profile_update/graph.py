@@ -41,7 +41,7 @@ def build_graph(services: RuntimeServices) -> Any:
             value = message
             for prefix in ("to ", "as ", "is "):
                 if value.casefold().startswith(prefix):
-                    value = value[len(prefix):]
+                    value = value[len(prefix) :]
                     break
         elif operation.get("operation") == "profile.update":
             field = operation.get("field")
