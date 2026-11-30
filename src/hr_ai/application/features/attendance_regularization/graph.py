@@ -12,7 +12,9 @@ from hr_ai.application.attendance_regularization import (
     prepare_correction,
     prepare_range,
 )
-from hr_ai.application.chat_text import is_capability_question
+from hr_ai.application.chat_text import (
+    is_capability_question,
+)
 from hr_ai.application.features.attendance_regularization.details import (
     collect_details,
     confirms_both_missing,
@@ -27,7 +29,10 @@ from hr_ai.application.request_history import (
     status_label,
 )
 from hr_ai.application.runtime import RuntimeServices
-from hr_ai.domain.entities.regularization import AttendanceCorrection, MissingPunch
+from hr_ai.domain.entities.regularization import (
+    AttendanceCorrection,
+    MissingPunch,
+)
 from hr_ai.domain.errors import ConflictError, NotFoundError
 from hr_ai.domain.ports.attendance_repo import (
     RegularizationHistoryRepository,
@@ -295,8 +300,8 @@ def _regularization_history(services: RuntimeServices, employee_id: str, filters
     if not requests:
         label = f"**{status_label(filters)}** " if filters else ""
         return f"I found no {label}regularization requests on record for you this calendar year."
-    latest = sorted(requests, key=lambda item: max(item.corrections), reverse=True)[:10]
-    lines = ["Here are your latest regularization requests this year.", ""]
+    latest = sorted(requests, key=lambda item: max(item.corrections), reverse=True)
+    lines = ["Here are your regularization requests this year.", ""]
     for request in latest:
         dates = sorted(request.corrections)
         summary = f"{dates[0]:%d %b %Y}"

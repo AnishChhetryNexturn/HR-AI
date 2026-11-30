@@ -40,3 +40,17 @@ def starts_new_regularization(message: str) -> bool:
             text,
         )
     )
+
+
+def requests_regularization_cancellation(message: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:cancel|cancle|cancell?ation|withdraw|revoke|delete)\b",
+            message,
+            re.IGNORECASE,
+        )
+        and re.search(r"\bregulari[sz]ation\b", message, re.IGNORECASE)
+        and not re.search(
+            r"\b(?:draft|cancelled|canceled|withdrawn)\b", message, re.IGNORECASE
+        )
+    )

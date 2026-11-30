@@ -863,6 +863,21 @@ def test_chat_answers_capability_question_before_collecting_leave_details() -> N
         assert not result["interrupts"]
 
 
+def test_chat_explains_regularization_cancellation_is_unavailable() -> None:
+    with TestClient(create_app(build_container())) as client:
+        for message in (
+            "Cancel my regularisation request",
+            "cancle my regularization requests",
+            "How does regularization cancellation work?",
+            "How do I withdraw my regularization request?",
+        ):
+            result = client.post(
+                "/chat", json={"thread_id": "unsupported-regularization", "message": message}
+            ).json()
+            assert "isn't supported through this assistant" in result["response"]
+            assert not result["interrupts"]
+
+
 def test_chat_regularization_history_reads_requests_without_opening_application() -> None:
     repository = Mock()
     repository.get_regularization_requests = Mock(
