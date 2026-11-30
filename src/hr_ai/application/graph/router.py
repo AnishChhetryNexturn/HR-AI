@@ -18,6 +18,7 @@ from hr_ai.application.features.attendance_regularization.details import (
 from hr_ai.application.features.leave_request.tools import parse_expected_leave_reply
 from hr_ai.application.features.profile_update.tools import (
     PROFILE_UPDATE,
+    asks_about_editable_profile_fields,
     editable_profile_fields,
     match_profile_field,
 )
@@ -83,11 +84,23 @@ def route_intent(
     ):
         return {"intent": "leave_data", **cleared_draft}
     if "profile_update" in allowed_intents:
+        if asks_about_editable_profile_fields(message):
+            return {"intent": "profile_update", **cleared_draft}
         profile_request = PROFILE_UPDATE.fullmatch(without_acknowledgment(message).strip())
         if profile_request and (
             match_profile_field(profile_request["field"], editable_profile_fields(services))
             or (
-                re.match(r"(?:update|edit|change) my ", normalized)
+                (
+                    re.match(
+                        r"(?:(?:can|could|would) you |please )?(?:update|edit|change|set) my ",
+                        _normalize(without_acknowledgment(message)),
+                    )
+                    or re.match(
+                        r"(?:name|employee id|(?:work )?email|department|job title|"
+                        r"manager(?: id)?|salary|nickname|profile)\b",
+                        profile_request["field"].casefold(),
+                    )
+                )
                 and not re.match(
                     r"(?:leave|attendance|regulari[sz]ation|check in|check out)\b",
                     profile_request["field"].casefold(),
@@ -199,8 +212,18 @@ def route_intent(
             return {"intent": pending}
 
     direct_match = _match_direct_example(message, all_intents)
+    exact_configured_prompt = bool(
+        direct_match
+        and any(
+            isinstance(example, str)
+            and _normalize(without_acknowledgment(message)) == _normalize(example)
+            for key in ("exact_examples", "direct_examples")
+            for example in direct_match[1].get(key, [])
+        )
+    )
     if (
         services.settings.adapters.get("llm_provider") == "gemini"
+        and not exact_configured_prompt
         and not (
             direct_match
             and (direct_match[0] not in allowed_intents or direct_match[0] == "welcome")
@@ -218,6 +241,7 @@ def route_intent(
             {
                 "pending_workflow": pending,
                 "awaiting_detail": awaiting,
+                "pending_profile_field": awaiting if pending == "profile_update" else "",
                 "leave_draft": state.get("structured_leave_draft", {})
                 if pending == "leave_request"
                 else {},

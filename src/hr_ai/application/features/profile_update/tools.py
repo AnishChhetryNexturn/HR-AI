@@ -15,6 +15,14 @@ PROFILE_UPDATE = re.compile(
 )
 
 
+def asks_about_editable_profile_fields(message: str) -> bool:
+    return (
+        bool(re.match(r"\s*(?:what|which|list|show)\b", message, re.IGNORECASE))
+        and bool(re.search(r"\b(?:profile|contact details)\b", message, re.IGNORECASE))
+        and bool(re.search(r"\b(?:update|change|edit|editable)\b", message, re.IGNORECASE))
+    )
+
+
 def editable_profile_fields(services: RuntimeServices) -> dict[str, str]:
     fields = services.field_policy.editable_fields
     if services.settings.adapters.get("employee_repo") == "zoho_people":

@@ -6,6 +6,7 @@ from langgraph.types import interrupt
 from hr_ai.application.chat_text import without_acknowledgment
 from hr_ai.application.features.profile_update.tools import (
     PROFILE_UPDATE,
+    asks_about_editable_profile_fields,
     editable_profile_fields,
     match_profile_field,
     validate_profile_changes,
@@ -31,11 +32,21 @@ def build_graph(services: RuntimeServices) -> Any:
         request = PROFILE_UPDATE.fullmatch(message)
         operation = state.get("structured_operation", {})
         value = None
-        if request:
+        listing = asks_about_editable_profile_fields(message) or (
+            operation.get("operation") == "profile.editable_fields"
+        )
+        if listing:
+            field = None
+        elif request:
             field = match_profile_field(request["field"], labels)
             value = request["value"]
         elif (field := match_profile_field(message, labels)) is not None:
             pass
+        elif operation.get("operation") == "profile.update":
+            field = operation.get("field")
+            candidate = operation.get("value")
+            if candidate and candidate in message:
+                value = candidate
         elif pending in labels:
             field = pending
             value = message
@@ -43,22 +54,27 @@ def build_graph(services: RuntimeServices) -> Any:
                 if value.casefold().startswith(prefix):
                     value = value[len(prefix) :]
                     break
-        elif operation.get("operation") == "profile.update":
-            field = operation.get("field")
-            candidate = operation.get("value")
-            if candidate and candidate in message:
-                value = candidate
 
         note = "Which fields you can edit depends on your profile and permissions."
         if field not in labels:
             options = ", ".join(f"**{label}**" for label in labels.values())
+            denied = not listing and (
+                bool(field)
+                or bool(request and request["field"].casefold().strip(".?!") not in {
+                    "profile", "profile details", "contact details", "personal details"
+                })
+            )
             guidance = (
-                f"Choose a field I can update in chat: {options}. {note}"
+                f"I can help update these profile fields in chat: {options}. {note}"
                 if options
                 else f"There are no profile fields configured for chat updates. {note}"
             )
             return {
-                "response": guidance,
+                "response": (
+                    "I don't have permission to update that profile field. " + guidance
+                    if denied
+                    else guidance
+                ),
                 "pending_action": "profile_update" if options else "",
                 "awaiting_detail": "profile_field" if options else "",
             }
