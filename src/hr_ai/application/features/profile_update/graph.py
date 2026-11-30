@@ -52,7 +52,7 @@ def build_graph(services: RuntimeServices) -> Any:
             value = message
             for prefix in ("to ", "as ", "is "):
                 if value.casefold().startswith(prefix):
-                    value = value[len(prefix):]
+                    value = value[len(prefix) :]
                     break
 
         note = "Which fields you can edit depends on your profile and permissions."

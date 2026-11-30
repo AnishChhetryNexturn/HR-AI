@@ -28,12 +28,12 @@ def editable_profile_fields(services: RuntimeServices) -> dict[str, str]:
     if services.settings.adapters.get("employee_repo") == "zoho_people":
         mappings = services.settings.zoho.get("profile_update_fields", {})
         fields = {
-            field: constraints for field, constraints in fields.items()
+            field: constraints
+            for field, constraints in fields.items()
             if isinstance(mappings, dict) and mappings.get(field)
         }
     return {
-        field: "phone number" if field == "phone" else field.replace("_", " ")
-        for field in fields
+        field: "phone number" if field == "phone" else field.replace("_", " ") for field in fields
     }
 
 

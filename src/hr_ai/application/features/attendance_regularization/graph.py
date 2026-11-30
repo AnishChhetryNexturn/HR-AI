@@ -229,10 +229,7 @@ def _collect_or_open_form(state: GraphState, services: RuntimeServices) -> dict[
             "Both punches need to be included. "
             if details.get("both_missing")
             else f"There's no check-out recorded for {details['worked_date']}. "
-        ) + (
-            f"I have your check-in at **{details['time'][:5]}**. "
-            "What time did you check out?"
-        )
+        ) + (f"I have your check-in at **{details['time'][:5]}**. What time did you check out?")
     else:
         form["draft"] = {
             "worked_date": details["worked_date"],
