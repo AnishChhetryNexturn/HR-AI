@@ -30,6 +30,7 @@ from hr_ai.application.request_history import (
 )
 from hr_ai.application.runtime import RuntimeServices
 from hr_ai.application.structured_chat import OPERATIONS, interpret_request
+from hr_ai.domain.services.profile_address import ADDRESS_FIELDS
 
 
 def route_intent(
@@ -110,11 +111,19 @@ def route_intent(
             return {"intent": "profile_update", **cleared_draft}
         if pending == "profile_update" and (
             match_profile_field(message, editable_profile_fields(services))
+            or (
+                state.get("awaiting_detail") in ADDRESS_FIELDS
+                and re.match(r"^address line 1\s*:", message.strip(), re.IGNORECASE)
+            )
             or normalized in {"cancel", "never mind"}
             or re.match(r"^(?:to|as|is)\s+", message, re.IGNORECASE)
             or (
-                state.get("awaiting_detail") == "phone"
+                state.get("awaiting_detail") in {"phone", "work_phone"}
                 and re.fullmatch(r"[+\d(). -]+", message.strip())
+            )
+            or (
+                state.get("awaiting_detail") == "personal_email"
+                and re.fullmatch(r"\S+@\S+", message.strip())
             )
         ):
             return {"intent": "profile_update"}

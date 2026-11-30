@@ -111,6 +111,116 @@ def test_zoho_employee_reads_and_updates_only_mapped_profile_fields() -> None:
     http_client.close()
 
 
+@pytest.mark.parametrize("saved_postal_code", ["802301", "802302"])
+@pytest.mark.parametrize(
+    ("field", "label", "uses_child_values"),
+    [
+        ("present_address", "Present_Address", True),
+        ("address", "Permanent_Address", True),
+        ("present_address", "Present_Address", False),
+    ],
+)
+def test_zoho_address_update_sends_and_verifies_address_components(
+    saved_postal_code: str, field: str, label: str, uses_child_values: bool
+) -> None:
+    data = _employee_response()
+    record = data["response"]["result"][0]["zoho-record-1"][0]
+    components = {
+        "ADDRESS1": "12 Oak Lane", "CITY": "Ara", "COUNTRY": "India",
+        "STATE": "Bihar", "PINCODE": "802301",
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("updateRecord"):
+            payload = parse_qs(request.content.decode())
+            assert json.loads(payload["inputData"][0]) == {label: components}
+            component_key = label
+            if uses_child_values:
+                record[label] = "12 Oak Lane, Ara, Bihar, India 802301"
+                component_key = f"{label}.childValues"
+            record[component_key] = {
+                **components,
+                "ADDRESS1": "12  Oak Lane",
+                "COUNTRY": "INDIA",
+                "STATE": {"value": "state-identifier", "displayValue": "BIHAR"},
+                "PINCODE": saved_postal_code,
+            }
+            return httpx.Response(200, json={"response": {"status": 0}})
+        return httpx.Response(200, json=data)
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    repository = ZohoEmployeeRepository(
+        client,
+        {"employee_id": "EmployeeID", "email": "EmailID", field: label},
+        {field: label},
+    )
+    address = (
+        "Address line 1: 12 Oak Lane; City: Ara; Country: India; "
+        "State or province: Bihar; Postal code: 802301"
+    )
+    if saved_postal_code == components["PINCODE"]:
+        updated = repository.update_profile("E1001", {field: address})
+        assert updated.attributes[field]
+    else:
+        with pytest.raises(IntegrationError, match="saved values could not be verified"):
+            repository.update_profile("E1001", {field: address})
+    http_client.close()
+
+
+def test_zoho_address_diagnostic_reports_both_shapes_without_values() -> None:
+    data = _employee_response()
+    record = data["response"]["result"][0]["zoho-record-1"][0]
+    record["Present_Address"] = '{"ADDRESS1":"redacted-source-value"}'
+    record["Permanent_Address"] = {"CITY": {"displayValue": "redacted-source-value"}}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path.endswith("/getRecords")
+        return httpx.Response(200, json=data)
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    labels = {"present_address": "Present_Address", "address": "Permanent_Address"}
+    repository = ZohoEmployeeRepository(client, labels, labels)
+    diagnostics = repository.diagnose_address_read_back("E1001")
+    fields = diagnostics["resolved_address_fields"]
+    assert fields["present_address"]["encoded"]["fields"]["ADDRESS1"]["type"] == "str"
+    assert fields["address"]["fields"]["CITY"]["fields"]["displayValue"]["type"] == "str"
+    assert "redacted-source-value" not in json.dumps(diagnostics)
+    http_client.close()
+
+
+def test_zoho_profile_read_back_resolves_display_label_using_form_metadata() -> None:
+    paths: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path.rsplit("/", 1)[-1])
+        if paths[-1] == "updateRecord":
+            payload = parse_qs(request.content.decode())
+            assert json.loads(payload["inputData"][0]) == {"Mobile": "2025550155"}
+            return httpx.Response(200, json={"response": {"status": 0}})
+        if paths[-1] == "components":
+            return httpx.Response(200, json={"response": {"result": [
+                {"labelname": "Mobile", "displayname": "Personal Mobile Number"},
+                {"labelname": "Work_phone", "displayname": "Work Phone Number"},
+            ]}})
+        data = _employee_response()
+        record = data["response"]["result"][0]["zoho-record-1"][0]
+        record.pop("Mobile")
+        record["Personal Mobile Number"] = "(202) 555-0155"
+        return httpx.Response(200, json=data)
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    repository = ZohoEmployeeRepository(
+        client,
+        {"employee_id": "EmployeeID", "email": "EmailID", "phone": "Mobile"},
+        {"phone": "Mobile"},
+    )
+    updated = repository.update_profile("E1001", {"phone": "2025550155"})
+    assert updated.attributes["phone"] == "(202) 555-0155"
+    assert paths == ["getRecords", "updateRecord", "getRecords", "components"]
+    http_client.close()
+
+
 def test_zoho_profile_update_fails_when_saved_value_cannot_be_verified() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/updateRecord"):
@@ -179,12 +289,38 @@ def test_zoho_client_surfaces_api_level_errors() -> None:
         httpx.MockTransport(
             lambda _request: httpx.Response(
                 200,
-                json={"response": {"status": 1, "message": "Permission denied"}},
+                json={"response": {"status": 1, "errors": {"code": 7039}}},
             )
         )
     )
-    with pytest.raises(RuntimeError, match="rejected the API request"):
+    with pytest.raises(IntegrationError, match="rejected the API request") as error:
         client.get("E1001", "/api/forms/employee/getRecords")
+    assert error.value.status_code == 403
+    assert error.value.provider_code == "7039"
+    http_client.close()
+
+
+def test_zoho_nested_security_error_overrides_generic_rejection_code() -> None:
+    client, http_client = _client(
+        httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                json={
+                    "response": {
+                        "status": 1,
+                        "errors": {
+                            "code": 7200,
+                            "details": [{"Security_Error": "Permission denied to edit record"}],
+                        },
+                    },
+                },
+            )
+        )
+    )
+    with pytest.raises(IntegrationError) as error:
+        client.post("E1001", "/api/forms/json/employee/updateRecord")
+    assert error.value.status_code == 403
+    assert error.value.provider_code == "SECURITY_ERROR"
     http_client.close()
 
 

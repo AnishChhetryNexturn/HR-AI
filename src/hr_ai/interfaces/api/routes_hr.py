@@ -1,6 +1,6 @@
 from calendar import monthrange
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 # from typing import Literal
 # from hr_ai.application.features.attendance_action.tools import record_attendance_punch
@@ -33,6 +33,7 @@ from hr_ai.domain.entities.regularization import (
 )
 from hr_ai.domain.errors import ConflictError, NotFoundError
 from hr_ai.domain.ports.attendance_repo import RegularizationRepository
+from hr_ai.infrastructure.hrms.zoho_people.employee import ZohoEmployeeRepository
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import (
     LeaveBalanceResponse,
@@ -80,6 +81,23 @@ def get_profile(
         return container.employee_repo.get_employee(employee_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/me/address-read-back-diagnostic", include_in_schema=False)
+def diagnose_address_read_back(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> dict[str, Any]:
+    container = get_container(request)
+    repository = container.employee_repo
+    if (
+        container.settings.environment != "local"
+        or request.client is None
+        or request.client.host not in {"127.0.0.1", "::1"}
+        or not isinstance(repository, ZohoEmployeeRepository)
+    ):
+        raise HTTPException(status_code=404, detail="Address read-back diagnostic unavailable")
+    return repository.diagnose_address_read_back(_employee_id(request, credentials))
 
 
 @router.get("/leave/balances", response_model=list[LeaveBalanceResponse])

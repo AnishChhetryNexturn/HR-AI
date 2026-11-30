@@ -1,4 +1,4 @@
-import re
+import logging
 from typing import Any
 
 from langgraph.types import interrupt
@@ -9,13 +9,28 @@ from hr_ai.application.features.profile_update.tools import (
     asks_about_editable_profile_fields,
     editable_profile_fields,
     match_profile_field,
+    valid_profile_email,
+    valid_profile_phone,
     validate_profile_changes,
 )
 from hr_ai.application.graph.state import GraphState
 from hr_ai.application.registry import build_feature_subgraph
 from hr_ai.application.runtime import RuntimeServices
 from hr_ai.domain.entities.audit import AuditEvent
-from hr_ai.domain.errors import ValidationError
+from hr_ai.domain.errors import (
+    IntegrationError,
+    NotFoundError,
+    ProfileVerificationError,
+    RequestRejectedError,
+    ValidationError,
+)
+from hr_ai.domain.services.profile_address import (
+    ADDRESS_COMPONENTS,
+    ADDRESS_FIELDS,
+    parse_profile_address,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def build_graph(services: RuntimeServices) -> Any:
@@ -80,10 +95,38 @@ def build_graph(services: RuntimeServices) -> Any:
             }
 
         waiting = {"pending_action": "profile_update", "awaiting_detail": field}
+        if (
+            field in ADDRESS_FIELDS
+            and services.settings.adapters.get("employee_repo") == "zoho_people"
+        ):
+            try:
+                parse_profile_address(value or "")
+            except ValueError:
+                template = "; ".join(f"{label}:" for label in ADDRESS_COMPONENTS)
+                return {
+                    **waiting,
+                    "response": (
+                        f"Enter your **{labels[field]}** using the labels below. "
+                        "Address line 2 is optional. Use the country and state shown in Zoho. "
+                        "Separate fields with semicolons.\n\n" + template
+                    ),
+                }
         if not value or not value.strip():
             return {**waiting, "response": f"What is your new **{labels[field]}**?"}
-        if field == "phone" and not re.fullmatch(r"\+?[\d(). -]*\d[\d(). -]*", value.strip()):
-            return {**waiting, "response": "Enter your new **phone number**, including its digits."}
+        value = value.strip()
+        if field in {"phone", "work_phone"} and not valid_profile_phone(
+            value, mobile=field == "phone"
+        ):
+            minimum = 10 if field == "phone" else 7
+            return {
+                **waiting,
+                "response": (
+                    f"Enter a valid **{labels[field]}** with {minimum} to 15 digits. "
+                    "Use a leading + if you include the country code."
+                ),
+            }
+        if field == "personal_email" and not valid_profile_email(value):
+            return {**waiting, "response": "Enter a valid **personal email address**."}
         try:
             validated = validate_profile_changes(services, {field: value.strip()})
         except ValidationError:
@@ -93,13 +136,50 @@ def build_graph(services: RuntimeServices) -> Any:
                     f"That value is invalid or too long. Enter your new **{labels[field]}**."
                 ),
             }
-        confirmation = interrupt({"kind": "profile_update_confirmation", "changes": validated})
+        confirmation = interrupt({
+            "kind": "profile_update_confirmation",
+            "changes": validated,
+            "labels": {field: labels[field]},
+        })
         approved = confirmation is True or (
             isinstance(confirmation, dict) and confirmation.get("approved") is True
         )
         if not approved:
             return {**cleared, "response": "The profile update was not applied."}
-        updated = services.employee_repo.update_profile(state["employee_id"], validated)
+        try:
+            updated = services.employee_repo.update_profile(state["employee_id"], validated)
+        except (IntegrationError, NotFoundError, RuntimeError, ValueError) as exc:
+            status = getattr(exc, "status_code", None)
+            code = getattr(exc, "provider_code", None)
+            logger.warning(
+                "Profile update failed (field=%s, error=%s, status=%s, provider_code=%s)",
+                field, type(exc).__name__, status, code,
+            )
+            if status == 403 or code in {"7037", "7039", "7040", "7031", "SECURITY_ERROR"}:
+                response = (
+                    f"Your Zoho People account doesn't have permission to update "
+                    f"**{labels[field]}**. Ask your HR administrator to review your access."
+                )
+            elif code == "7013":
+                response = (
+                    f"Zoho People rejected the **{labels[field]}** update because it did not "
+                    "recognize the field for this request. Ask your HR administrator to check "
+                    "the field configuration and your role's access."
+                )
+            elif isinstance(exc, RequestRejectedError):
+                response = f"Zoho People rejected the **{labels[field]}** update."
+            elif isinstance(exc, ProfileVerificationError):
+                response = (
+                    f"Zoho People accepted the **{labels[field]}** update, but I couldn't verify "
+                    "the saved value. Check your profile in Zoho People before retrying."
+                )
+            else:
+                response = (
+                    f"I couldn't determine the outcome of the **{labels[field]}** update. "
+                    "Check your profile in Zoho People before retrying."
+                )
+            return {**cleared, "response": response}
+
         services.auditor.record(
             AuditEvent(
                 employee_id=state["employee_id"],

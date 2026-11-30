@@ -10,7 +10,7 @@
 - question: Show my leave balance
   expected_intent: leave_data
   expected_behavior: response
-- question: Update phone to +1-555-0109
+- question: Update phone to +1-202-555-0109
   expected_intent: profile_update
   expected_behavior: confirmation
 - question: Tell me how to build a rocket engine.

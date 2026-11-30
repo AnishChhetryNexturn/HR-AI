@@ -40,5 +40,13 @@ class IntegrationError(DomainError):
         self.status_code = status_code
 
 
+class RequestRejectedError(IntegrationError):
+    """The external service explicitly rejected the operation."""
+
+
+class ProfileVerificationError(IntegrationError):
+    """The profile write was acknowledged but its read-back could not be verified."""
+
+
 class ValidationError(DomainError):
     """A requested change violates configured validation rules."""

@@ -61,7 +61,8 @@ class ProfileLookup(Operation):
     operation: Literal["profile.read"]
     field: Literal[
         "name", "employee_id", "email", "department", "job_title", "manager_id",
-        "phone", "address", "emergency_contact",
+        "phone", "address", "emergency_contact", "nickname",
+        "work_phone", "present_address", "personal_email",
     ] | None = None
 
 

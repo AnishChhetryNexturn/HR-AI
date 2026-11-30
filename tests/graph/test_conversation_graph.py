@@ -58,14 +58,14 @@ def test_profile_update_requires_confirmation_before_write() -> None:
     graph = build_main_graph(container)
     config = {"configurable": {"thread_id": "profile-test"}}
     graph.invoke(
-        {"employee_id": "E1001", "message": "update phone to +1-555-0111"},
+        {"employee_id": "E1001", "message": "update phone to +1-202-555-0111"},
         config,
     )
     snapshot = graph.get_state(config)
     assert snapshot.tasks[0].interrupts
     assert container.employee_repo.get_employee("E1001").attributes["phone"] == "+1-555-0101"
     completed = graph.invoke(Command(resume=True), config)
-    assert container.employee_repo.get_employee("E1001").attributes["phone"] == "+1-555-0111"
+    assert container.employee_repo.get_employee("E1001").attributes["phone"] == "+1-202-555-0111"
     assert completed["response"]
     assert len(container.auditor.events) == 1
 
@@ -144,7 +144,7 @@ def test_core_feature_plugins_run_with_mock_data() -> None:
         ("Hello", "welcome"),
         ("Am I eligible for 2 days of annual leave?", "leave_eligibility"),
         ("Show my leave balance", "leave_data"),
-        ("Update phone to +1-555-0199", "profile_update"),
+        ("Update phone to +1-202-555-0199", "profile_update"),
         ("What is the medical leave policy?", "policy_qa"),
     )
     for index, (message, expected_intent) in enumerate(queries):
@@ -198,7 +198,7 @@ def test_direct_profile_update_example_routes_without_llm() -> None:
     )
 
     assert result["intent"] == "profile_update"
-    assert result["response"] == "What is your new **phone number**?"
+    assert result["response"] == "What is your new **personal mobile number**?"
     assert not result.get("interrupts")
     assert container.llm.calls == []
 
@@ -208,13 +208,13 @@ def test_phone_update_phrase_pauses_for_confirmation_before_writing() -> None:
     graph = build_main_graph(container)
     config = {"configurable": {"thread_id": "direct-phone-update"}}
     graph.invoke(
-        {"employee_id": "E1001", "message": "update phone to +1-555-0188"},
+        {"employee_id": "E1001", "message": "update phone to +1-202-555-0188"},
         config,
     )
 
     snapshot = graph.get_state(config)
     assert snapshot.values["intent"] == "profile_update"
-    assert snapshot.tasks[0].interrupts[0].value["changes"] == {"phone": "+1-555-0188"}
+    assert snapshot.tasks[0].interrupts[0].value["changes"] == {"phone": "+1-202-555-0188"}
     assert container.employee_repo.get_employee("E1001").attributes["phone"] == "+1-555-0101"
     assert container.llm.calls == []
 
