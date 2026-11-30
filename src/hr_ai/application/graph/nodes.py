@@ -24,6 +24,7 @@ def load_employee_context(state: GraphState, services: RuntimeServices) -> dict[
         "message": request or original,
         "greeting": f"{greeting.group(1).capitalize()}!" if greeting and request else "",
         "intent": "",
+        "structured_operation": {},
         "response": "",
         "citations": [],
         "grounding_passed": False,
@@ -54,7 +55,21 @@ def response_formatter(state: GraphState) -> dict[str, Any]:
             {"role": "assistant", "content": response},
         ]
     )
-    return {"conversation": conversation, "response": response}
+    return {
+        "conversation": conversation,
+        "response": response,
+        **({"awaiting_detail": ""} if not state.get("pending_action") else {}),
+        **(
+            {"pending_status_id": "", "pending_status_service": ""}
+            if state.get("pending_action") != "request_status"
+            else {}
+        ),
+        **(
+            {"leave_conflict_ids": []}
+            if state.get("intent") not in {"leave_request", "request_status"}
+            else {}
+        ),
+    }
 
 
 def out_of_scope(state: GraphState, services: RuntimeServices) -> dict[str, str]:
@@ -62,8 +77,10 @@ def out_of_scope(state: GraphState, services: RuntimeServices) -> dict[str, str]
     response = state.get("response", "").strip()
     if response:
         return {"response": response}
-    text = (services.config_dir / "prompts" / "refusal.md").read_text(encoding="utf-8")
-    return {"response": text.strip()}
+    return {
+        "response": "I don't support that request right now. I can help with supported HR topics. "
+        "Ask what I can do to see the available options."
+    }
 
 
 def route_to_feature(state: GraphState, routes: dict[str, tuple[str, Any]]) -> str:

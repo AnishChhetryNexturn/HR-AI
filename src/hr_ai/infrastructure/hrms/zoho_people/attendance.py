@@ -173,7 +173,39 @@ class ZohoAttendanceRepository:
             ]
             if len(matches) != 1:
                 raise ConflictError(unverified)
-            return matches[0]
+            request = matches[0]
+            if request.status.casefold() == "approved":
+                self._verify_approved_corrections(employee_id, request)
+            return request
+
+    def _verify_approved_corrections(
+        self, employee_id: str, request: RegularizationRequest
+    ) -> None:
+        corrections = request.corrections
+        message = (
+            f"Zoho approved regularization request {request.request_id}, but NexHR could not "
+            "verify that the attendance punches were updated. Check Zoho People before retrying."
+        )
+        try:
+            entries = self.get_entries(employee_id, min(corrections), max(corrections))
+        except (IntegrationError, NotFoundError, RuntimeError) as exc:
+            raise ConflictError(message) from exc
+        matched_dates = set()
+        for entry in entries:
+            day = entry.attendance_date
+            check_in, check_out = entry.check_in, entry.check_out
+            if day not in corrections or check_in is None or check_out is None:
+                continue
+            if check_in.date() != day or check_out.date() != day:
+                continue
+            actual = (
+                check_in.time().replace(second=0, microsecond=0),
+                check_out.time().replace(second=0, microsecond=0),
+            )
+            if actual == corrections[day]:
+                matched_dates.add(day)
+        if matched_dates != corrections.keys():
+            raise ConflictError(message)
 
     def _create_regularization(
         self,
@@ -249,29 +281,52 @@ class ZohoAttendanceRepository:
         except RuntimeError as exc:
             raise IntegrationError("Zoho returned an invalid regularization report.") from exc
 
+    def get_regularization_request(
+        self, employee_id: str, request_id: str
+    ) -> RegularizationRequest:
+        if not request_id.isascii() or not request_id.isdecimal():
+            raise NotFoundError("Regularization request was not found.")
+        try:
+            records = self._read_regularization_records(employee_id, {"recordId": request_id})
+        except RuntimeError as exc:
+            raise IntegrationError("Zoho returned an invalid regularization report.") from exc
+        if set(records) != {request_id}:
+            raise NotFoundError("Regularization request was not found.")
+        return records[request_id]
+
     def _regularization_records(
         self, employee_id: str, start: date, end: date
+    ) -> dict[str, RegularizationRequest]:
+        return self._read_regularization_records(
+            employee_id,
+            {
+                "employeeId": employee_id,
+                "fromdate": start.isoformat(),
+                "todate": end.isoformat(),
+                "dateFormat": "yyyy-MM-dd",
+            },
+        )
+
+    def _read_regularization_records(
+        self, employee_id: str, params: dict[str, str]
     ) -> dict[str, RegularizationRequest]:
         record_id = self._client.token_provider.get_employee_record_id(employee_id)
         records: dict[str, RegularizationRequest] = {}
         index = 1
+        by_id = "recordId" in params
         while True:
             response = self._client.get_allowing_api_error_status(
                 employee_id,
                 "/people/api/attendance/getRegularizationRecords",
-                params={
-                    "employeeId": employee_id,
-                    "fromdate": start.isoformat(),
-                    "todate": end.isoformat(),
-                    "dateFormat": "yyyy-MM-dd",
-                    "startIndex": str(index),
-                },
+                params=params if by_id else {**params, "startIndex": str(index)},
             )
             rows = response.get("result")
             if str(response.get("status")) != "0" or not isinstance(rows, list):
                 raise IntegrationError("Zoho returned an invalid regularization report.")
             for row in rows:
                 if not isinstance(row, dict) or str(row.get("employeeErecno")) != record_id:
+                    if by_id:
+                        raise NotFoundError("Regularization request was not found.")
                     raise IntegrationError("Zoho returned an unexpected employee in the report.")
                 try:
                     request_id = str(row["recordId"])
@@ -297,7 +352,7 @@ class ZohoAttendanceRepository:
                 records[request_id] = RegularizationRequest(
                     request_id=request_id, status=status, corrections=corrections
                 )
-            if len(rows) < 200:
+            if by_id or len(rows) < 200:
                 return records
             index += len(rows)
 

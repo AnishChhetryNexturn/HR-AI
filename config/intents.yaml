@@ -56,10 +56,17 @@ intents:
       - apply my leave
       - apply my leaves
       - apply leave
+      - apply a leave
       - i want to apply for leave
       - request leave
       - book leave
       - submit my leave
+  request_status:
+    examples:
+      - check the approval for this request
+      - did my last leave request get approved
+      - what's the current status of regularization request 12345
+      - can you check whether that request was approved
   attendance_regularization:
     examples:
       - I missed a punch yesterday and need to correct my attendance

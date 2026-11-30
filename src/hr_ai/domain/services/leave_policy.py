@@ -6,10 +6,77 @@ from hr_ai.domain.entities.leave import (
     LeaveDuration,
     LeaveRequest,
 )
+from hr_ai.domain.errors import LeaveOverlapError
 from hr_ai.domain.rules.rule_models import LeaveCategoryRule
 from hr_ai.domain.services.leave_calendar import apply_leave_calendar
 
 _NON_COUNTED_STATUSES = {"cancelled", "canceled", "denied", "rejected", "withdrawn"}
+
+
+_ACTIVE_REQUEST_STATUSES = {
+    "approved",
+    "pending",
+    "submitted",
+    "pending approval",
+    "awaiting approval",
+    "waiting for approval",
+    "cancel pending",
+    "cancellation pending",
+}
+
+
+def reject_overlapping_leave(
+    days: list[LeaveDay], requests: list[LeaveRequest], display_names: dict[str, str]
+) -> None:
+    """Reject overlaps when saved dates and sessions establish a conflict."""
+    conflicts = []
+    request_ids: list[str] = []
+    for request in requests:
+        status = " ".join(
+            (request.status or "").lower().replace("_", " ").replace("-", " ").split()
+        )
+        if status not in _ACTIVE_REQUEST_STATUSES:
+            continue
+        saved = {day.leave_date: day for day in request.days}
+        span = (request.end_date - request.start_date).days + 1
+        overlaps = []
+        for day in days:
+            existing = saved.get(day.leave_date)
+            if existing is not None:
+                overlap = (
+                    existing.duration == LeaveDuration.FULL_DAY
+                    or day.duration == LeaveDuration.FULL_DAY
+                    or existing.session == day.session
+                )
+            else:
+                overlap = (
+                    not saved
+                    and request.start_date <= day.leave_date <= request.end_date
+                    and (
+                        request.requested_days == span
+                        or span == 1
+                        and request.requested_days == 0.5
+                        and day.duration == LeaveDuration.FULL_DAY
+                    )
+                )
+            if overlap:
+                overlaps.append(day.leave_date)
+        if overlaps:
+            dates = ", ".join(f"{value:%Y-%m-%d}" for value in sorted(overlaps))
+            name = display_names.get(
+                request.leave_type, request.leave_type.replace("_", " ").title()
+            )
+            reference = f", request {request.request_id}" if request.request_id else ""
+            if request.request_id and request.request_id not in request_ids:
+                request_ids.append(request.request_id)
+            conflicts.append(f"{dates}: {name} ({status.title()}{reference})")
+    if conflicts:
+        raise LeaveOverlapError(
+            "A leave request already exists for the following date(s).\n"
+            + "\n".join(f"- {conflict}" for conflict in conflicts)
+            + "\nChoose different dates or review the existing request.",
+            request_ids,
+        )
 
 
 def validate_leave_request_policy(
@@ -74,14 +141,20 @@ def _validate_request_dates(
             if rule.minimum_notice_days is not None and days_until_leave < rule.minimum_notice_days:
                 raise ValueError(
                     f"{display_name} must be requested at least "
-                    f"{rule.minimum_notice_days} day(s) in advance."
+                    f"{rule.minimum_notice_days} day(s) in advance. "
+                    f"{day.leave_date:%Y-%m-%d} is only {days_until_leave} day(s) away."
                 )
         elif rule.backdate_window_days is None:
-            raise ValueError(f"{display_name} cannot be requested for a past date.")
+            raise ValueError(
+                f"{display_name} cannot be requested for "
+                f"{'today' if days_until_leave == 0 else 'a past date'}. "
+                f"The requested date is {day.leave_date:%Y-%m-%d}."
+            )
         elif -days_until_leave > rule.backdate_window_days:
             raise ValueError(
                 f"{display_name} can only be requested within "
-                f"{rule.backdate_window_days} day(s) after the leave date."
+                f"{rule.backdate_window_days} day(s) after the leave date. "
+                f"{day.leave_date:%Y-%m-%d} is {-days_until_leave} day(s) ago."
             )
 
 
