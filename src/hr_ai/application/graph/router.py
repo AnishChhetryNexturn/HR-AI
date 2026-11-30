@@ -6,6 +6,7 @@ from typing import Any
 from hr_ai.application.attendance import current_attendance_time
 from hr_ai.application.chat_text import (
     mentions_optional_holiday,
+    requests_regularization_cancellation,
     starts_new_regularization,
     wants_fresh_chat,
     without_acknowledgment,
@@ -15,7 +16,9 @@ from hr_ai.application.features.attendance_regularization.details import (
     is_follow_up,
     matches_expected_reply,
 )
-from hr_ai.application.features.leave_request.tools import parse_expected_leave_reply
+from hr_ai.application.features.leave_request.tools import (
+    parse_expected_leave_reply,
+)
 from hr_ai.application.features.profile_update.tools import (
     PROFILE_UPDATE,
     asks_about_editable_profile_fields,
@@ -127,6 +130,15 @@ def route_intent(
             )
         ):
             return {"intent": "profile_update"}
+    if requests_regularization_cancellation(message):
+        return {
+            **cleared_draft,
+            "intent": "out_of_scope",
+            "response": (
+                "Cancelling a submitted regularization request isn't supported through this "
+                "assistant. Open the request in Zoho People to check your cancellation options."
+            ),
+        }
     typed_id = bare_request_id(message)
     if (
         "request_status" in allowed_intents
