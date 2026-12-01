@@ -228,7 +228,8 @@ compensatory leave.
 | Command | Purpose |
 | --- | --- |
 | `make install` | Install pinned runtime and development dependencies |
-| `pre-commit install` | Install local hooks that fix Ruff lint and formatting issues before commit |
+| `make format` | Apply Ruff lint fixes and formatting across source, tests, and scripts |
+| `pre-commit install` | Install the commit hook that auto-fixes staged Python files |
 | `make lint` | Run Ruff lint and formatting checks |
 | `make typecheck` | Run mypy |
 | `make imports` | Verify import-layer contracts |
@@ -237,9 +238,12 @@ compensatory leave.
 | `make up` / `make down` | Start/stop API and pgvector PostgreSQL with Compose |
 | `make ingest` | Validate policy documents for local retrieval |
 
-Run `pre-commit install` once in each clone after installing development
-dependencies. The configured hook applies Ruff fixes and formatting to staged
-Python files before each commit; CI still checks the full codebase.
+After `make install`, run `pre-commit install` once in every clone. Before
+committing, the hook applies Ruff lint fixes and formatting to staged Python
+files and stages those fixes with the commit. If a change bypasses the hook or
+was created before the hook was installed, run `make format` and then `make
+lint`. CI deliberately checks formatting rather than silently rewriting files,
+so run `make lint` locally before pushing.
 
 ## Running tests
 
