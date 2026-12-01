@@ -7,6 +7,7 @@ from hr_ai.domain.ports.attendance_repo import AttendanceRepository
 from hr_ai.domain.ports.auditor import Auditor
 from hr_ai.domain.ports.auth import Authenticator
 from hr_ai.domain.ports.embedding_provider import EmbeddingProvider
+from hr_ai.domain.ports.employee_policy_store import EmployeePolicyStore
 from hr_ai.domain.ports.employee_repo import EmployeeRepository
 from hr_ai.domain.ports.leave_repo import LeaveRepository
 from hr_ai.domain.ports.llm_provider import LLMProvider
@@ -25,6 +26,7 @@ class RuntimeServices(Protocol):
     leave_repo: LeaveRepository
     attendance_repo: AttendanceRepository
     policy_retriever: PolicyRetriever
+    employee_policy_store: EmployeePolicyStore
     llm: LLMProvider
     auditor: Auditor
     policy_document_source: PolicyDocumentSource

@@ -1,12 +1,15 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 from langgraph.types import Command
 
 from hr_ai.application.features.leave_request.tools import parse_leave_draft
+from hr_ai.application.features.policy_qa.graph import build_graph as build_policy_qa_graph
 from hr_ai.application.graph.main_graph import build_main_graph
 from hr_ai.container import build_container
 from hr_ai.domain.entities.policy import PolicyChunk
+from hr_ai.domain.entities.policy_document import PolicyDocument
 from hr_ai.infrastructure.llm.fake_llm import FakeLLM
 from hr_ai.settings import Settings
 
@@ -75,6 +78,7 @@ def test_low_confidence_policy_refuses_without_answer_or_verifier_call() -> None
     container.policy_retriever.retrieve = lambda query, limit: [
         PolicyChunk(chunk_id="weak", text="irrelevant", source="unrelated.md", score=0.01)
     ]
+    container.employee_policy_store.retrieve = lambda employee_id, query, limit: []
     graph = build_main_graph(container)
     result = graph.invoke(
         {"employee_id": "E1001", "message": "What is the medical leave policy?"},
@@ -122,6 +126,64 @@ def test_policy_follow_up_uses_conversation_context() -> None:
     follow_up = graph.invoke({"message": "Tell me more."}, config)
     assert follow_up["intent"] == "policy_qa"
     assert follow_up["citations"]
+
+
+def test_policy_retrieval_does_not_mix_long_history_into_direct_question() -> None:
+    container = make_container()
+    queries: list[str] = []
+    container.policy_retriever.retrieve = lambda query, limit: (
+        queries.append(query)
+        or [
+            PolicyChunk(
+                chunk_id="certification",
+                text="Certification policy.",
+                source="cert.md",
+                score=0.9,
+            )
+        ]
+    )
+    graph = build_policy_qa_graph(container)
+    question = "What is the certification polocy?"
+
+    graph.invoke(
+        {
+            "message": question,
+            "conversation": [
+                {"role": "user", "content": "Please tell me about a different HR policy."},
+                {"role": "assistant", "content": "I can help with that."},
+            ],
+        },
+    )
+
+    assert queries == [question]
+
+
+def test_sync_files_chat_command_prompts_for_confirmation() -> None:
+    container = make_container()
+    document = PolicyDocument(
+        document_id="certification",
+        name="Certification Policy.md",
+        source="zoho_people",
+        updated_at=datetime.now(UTC),
+    )
+    container.policy_document_source = SimpleNamespace(
+        list_documents=lambda _employee_id: [document],
+        read_text=lambda _employee_id, _document_id: "Certification policy details.",
+    )
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "sync-files-command-test"}}
+
+    graph.invoke(
+        {"employee_id": "E1001", "message": "sync files"},
+        config,
+    )
+
+    snapshot = graph.get_state(config)
+    assert snapshot.values["intent"] == "policy_documents"
+    assert snapshot.tasks[0].interrupts[0].value == {
+        "kind": "policy_sync_confirmation",
+        "documents": ["Certification Policy.md"],
+    }
 
 
 def test_policy_answer_with_unrecognized_verdict_is_refused() -> None:

@@ -13,3 +13,9 @@ class PolicyDocument(BaseModel):
     name: str
     source: Literal["zoho_people", "local_markdown"]
     updated_at: datetime
+    supported: bool = True
+    category: str | None = None
+
+    @property
+    def importable(self) -> bool:
+        return self.supported

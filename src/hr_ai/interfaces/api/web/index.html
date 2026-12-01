@@ -111,6 +111,9 @@
       .data-table th { padding: 10px 8px; color: #8a948e; font-size: 9px; font-weight: 750; letter-spacing: .09em; text-align: left; text-transform: uppercase; }
       .data-table td { padding: 13px 8px; border-top: 1px solid #f0f2f0; font-size: 11px; }
       .data-table td:first-child { font-weight: 700; text-transform: capitalize; }
+      .policy-file-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .file-readiness { display: inline-block; padding: 5px 8px; border-radius: 20px; color: #196b50; background: #e6f3ed; font-size: 9px; font-weight: 700; white-space: nowrap; }
+      .file-readiness.unsupported { color: #876621; background: #f7edcf; }
       .metric-grid { grid-template-columns: repeat(3, 1fr); }
       .metric { padding: 20px; border-radius: 12px; background: #f6f8f6; }
       .metric-label { color: var(--muted); font-size: 10px; }
@@ -247,6 +250,7 @@
           <button data-page="profile"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 20c.7-3.1 3.3-5 7-5s6.3 1.9 7 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>My Profile</button>
           <button data-page="leave"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5.5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 3.5v4M16.5 3.5v4M3.5 10h17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Leave</button>
           <button data-page="attendance"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19.5h16M6.5 16V10m5.5 6V5m5.5 11v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Attendance</button>
+          <button data-page="policies"><svg viewBox="0 0 24 24" fill="none"><path d="M6 3.5h8l4 4v13H6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 3.5v5h5M9 13h6m-6 3h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Policy files</button>
           <button data-page="regularization" hidden><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 6h14v14H5zM8 4v4m8-4v4M5 10h14m-10 5 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Regularization</button>
         </nav>
         <div class="sidebar-bottom">
@@ -264,7 +268,7 @@
       </main>
     </div>
     <script>
-      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, attendanceError: null, dailyEntries: [], dailyEntriesError: null, authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
+      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, attendanceError: null, dailyEntries: [], dailyEntriesError: null, policyDocuments: [], selectedPolicyDocumentIds: [], policyDocumentsError: null, policyDocumentsLoading: false, policySyncing: false, policySyncError: null, policySyncResult: null, authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
         days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -332,6 +336,7 @@
         state.page = page;
         document.querySelectorAll(".nav button").forEach((button) => button.classList.toggle("active", button.dataset.page === page));
         renderPage();
+        if (page === "policies") loadPolicyDocuments();
       }
       function pageHeading(kicker, title, description, extra = "") {
         return `<div class="page-heading"><div><div class="eyebrow">${kicker}</div><h1>${title}</h1><p class="subhead">${description}</p></div>${extra}</div>`;
@@ -729,6 +734,112 @@
             <div style="margin-top:22px"><div class="leave-row-head"><span>Attendance rate</span><span>${record.scheduled_days ? `${ratio}%` : "—"}</span></div><div class="progress" style="height:9px"><span style="width:${ratio}%"></span></div></div>
           </article>`;
       }
+      function renderPolicyDocuments() {
+        const selectedIds = new Set(state.selectedPolicyDocumentIds);
+        const supportedCount = state.policyDocuments.filter((document) => document.importable).length;
+        const selectedCount = state.selectedPolicyDocumentIds.length;
+        const rows = state.policyDocuments.map((document) => {
+          const extension = document.name.match(/\.[^.]+$/)?.[0] || "No extension";
+          const checkbox = `<input type="checkbox" data-policy-file-id="${safe(document.document_id)}" aria-label="Select ${safe(document.name)}" ${selectedIds.has(document.document_id) ? "checked" : ""} ${document.importable ? "" : "disabled"}>`;
+          const readiness = document.importable
+            ? '<span class="file-readiness">Supported</span>'
+            : '<span class="file-readiness unsupported">Unsupported format</span>';
+          return `<tr><td>${checkbox}</td><td>${safe(document.name)}</td><td>${safe(extension)}</td><td>${readiness}</td><td>${safe(document.updated_at || "—")}</td></tr>`;
+        }).join("");
+        const error = state.policyDocumentsError
+          ? `<p class="subhead" role="alert">Zoho's file list couldn't be loaded: ${safe(state.policyDocumentsError)}</p>`
+          : "";
+        const loading = state.policyDocumentsLoading
+          ? '<p class="loading" role="status">Loading files from Zoho…</p>'
+          : "";
+        const syncResult = state.policySyncResult
+          ? `<p class="subhead" role="status">Last sync in this session: ${state.policySyncResult.synchronized} file(s) imported at ${safe(state.policySyncResult.time)}${state.policySyncResult.documents.length ? ` — ${state.policySyncResult.documents.map(safe).join(", ")}` : ""}.</p>`
+          : '<p class="subhead">No sync has been confirmed in this session. Sync files to verify they were imported for policy answers.</p>';
+        const syncError = state.policySyncError
+          ? `<p class="subhead" role="alert">${safe(state.policySyncError)}</p>`
+          : "";
+        const emptyMessage = state.policyDocumentsLoading
+          ? "Loading files…"
+          : state.policyDocumentsError
+            ? "File list unavailable."
+            : "Zoho returned no organization files.";
+        const refreshLabel = state.policyDocumentsLoading ? "Refreshing…" : "Refresh list";
+        return `${pageHeading("Policy library", "Policy files", "All Zoho organization files are listed. Select the readable files you want to import for AI answers.")}
+          <article class="card">
+            ${cardHead("Zoho organization files", `${state.policyDocuments.length} file(s) found · ${supportedCount} supported · ${selectedCount} selected`)}
+            ${error}${loading}${syncError}${syncResult}
+            <div class="policy-file-actions">
+              <button class="logout-button" id="select-supported-files" type="button" ${state.policyDocumentsLoading || !supportedCount ? "disabled" : ""}>Select supported</button>
+              <button class="logout-button" id="clear-policy-selection" type="button" ${state.policyDocumentsLoading || !selectedCount ? "disabled" : ""}>Clear selection</button>
+              <button class="logout-button" id="refresh-policy-files" type="button" ${state.policyDocumentsLoading ? "disabled" : ""}>${refreshLabel}</button>
+            </div>
+            <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Select</th><th>File name</th><th>Type</th><th>Format support</th><th>Last updated</th></tr></thead><tbody>${rows || `<tr><td colspan="5">${emptyMessage}</td></tr>`}</tbody></table></div>
+            <button class="action-button" id="sync-policy-files" type="button" ${state.policySyncing || !selectedCount ? "disabled" : ""}>${state.policySyncing ? "Importing…" : `Sync selected (${selectedCount})`}</button>
+          </article>`;
+      }
+      async function loadPolicyDocuments() {
+        state.policyDocumentsLoading = true;
+        state.policyDocumentsError = null;
+        if (state.page === "policies") renderPage();
+        try {
+          state.policyDocuments = await api("/policies/documents");
+          const availableIds = new Set(
+            state.policyDocuments
+              .filter((document) => document.importable)
+              .map((document) => document.document_id)
+          );
+          state.selectedPolicyDocumentIds = state.selectedPolicyDocumentIds.filter(
+            (documentId) => availableIds.has(documentId)
+          );
+        } catch (error) {
+          state.policyDocumentsError = error.message;
+        } finally {
+          state.policyDocumentsLoading = false;
+          if (state.page === "policies") renderPage();
+        }
+      }
+      async function syncPolicyDocuments() {
+        const selectedDocuments = state.policyDocuments.filter((document) =>
+          state.selectedPolicyDocumentIds.includes(document.document_id)
+        );
+        if (!selectedDocuments.length) return;
+        const names = selectedDocuments.map((document) => document.name).join(", ");
+        if (!window.confirm(`Import ${selectedDocuments.length} selected file(s)?\n\n${names}`)) return;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 90000);
+        state.policySyncing = true;
+        state.policySyncError = null;
+        renderPage();
+        try {
+          const result = await api("/policies/sync", {
+            method: "POST",
+            body: JSON.stringify({
+              confirmed: true,
+              document_ids: selectedDocuments.map((document) => document.document_id)
+            }),
+            signal: controller.signal
+          });
+          state.policySyncResult = {
+            synchronized: result.synchronized,
+            documents: result.documents,
+            time: new Date().toLocaleString()
+          };
+          showNotice(`Imported ${result.synchronized} policy file(s).`);
+          state.policySyncing = false;
+          if (state.page === "policies") renderPage();
+          void loadPolicyDocuments();
+        } catch (error) {
+          const message = error.name === "AbortError"
+            ? "Sync timed out waiting for the server. It may still be running; check the API logs before retrying."
+            : error.message;
+          state.policySyncError = message;
+          showNotice(message, true);
+        } finally {
+          clearTimeout(timeoutId);
+          state.policySyncing = false;
+          if (state.page === "policies") renderPage();
+        }
+      }
       let welcomeRequest;
       function loadChatWelcome() {
         if (state.chatWelcome || welcomeRequest || chatHistory.length) return;
@@ -754,7 +865,7 @@
       }
       function renderPage() {
         const content = document.getElementById("content");
-        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance, regularization: renderRegularization };
+        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance, policies: renderPolicyDocuments, regularization: renderRegularization };
         const balanceError = state.balanceError
           ? `<article class="card" role="alert"><p class="subhead">Leave balances couldn't be loaded: ${safe(state.balanceError)}</p><button class="assistant-link" data-retry-balances>Retry leave balances</button></article>`
           : "";
@@ -768,6 +879,27 @@
         content.innerHTML = `${balanceError}${attendanceError}${(renderers[state.page] || renderOverview)()}`;
         content.querySelector("[data-retry-balances]")?.addEventListener("click", retryBalances);
         content.querySelector("[data-retry-attendance]")?.addEventListener("click", retryAttendance);
+        content.querySelector("#refresh-policy-files")?.addEventListener("click", loadPolicyDocuments);
+        content.querySelector("#sync-policy-files")?.addEventListener("click", syncPolicyDocuments);
+        content.querySelector("#select-supported-files")?.addEventListener("click", () => {
+          state.selectedPolicyDocumentIds = state.policyDocuments
+            .filter((document) => document.importable)
+            .map((document) => document.document_id);
+          renderPage();
+        });
+        content.querySelector("#clear-policy-selection")?.addEventListener("click", () => {
+          state.selectedPolicyDocumentIds = [];
+          renderPage();
+        });
+        content.querySelectorAll("[data-policy-file-id]").forEach((checkbox) => {
+          checkbox.addEventListener("change", () => {
+            const documentId = checkbox.dataset.policyFileId;
+            state.selectedPolicyDocumentIds = checkbox.checked
+              ? [...new Set([...state.selectedPolicyDocumentIds, documentId])]
+              : state.selectedPolicyDocumentIds.filter((selectedId) => selectedId !== documentId);
+            renderPage();
+          });
+        });
         if (state.page === "assistant") {
           const log = document.getElementById("chat-log");
           if (state.regularizationChatBox) log.append(state.regularizationChatBox);
@@ -1009,6 +1141,10 @@ Reason: ${reason}`;
           message.textContent = `Submit ${interrupt.leave_type} for ${interrupt.requested_days} day(s)?\nAvailable: ${interrupt.available_days} day(s)\n${selectedDays}${interrupt.calendar_note ? `\n\n${interrupt.calendar_note}` : ""}`;
           approvalText = "Submit leave request";
           resumePayload.expected_days = interrupt.days || [];
+        } else if (interrupt.kind === "policy_sync_confirmation") {
+          const documents = Array.isArray(interrupt.documents) ? interrupt.documents : [];
+          message.textContent = `Sync all ${documents.length} readable file(s)?\n${documents.map((name) => `• ${name}`).join("\n")}\n\nUse the Policy files page to choose individual files.`;
+          approvalText = "Sync all files";
         } else {
           message.textContent = "Review and confirm this requested change.";
         }
