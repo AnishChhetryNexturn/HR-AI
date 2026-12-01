@@ -209,6 +209,13 @@ intents:
     examples:
       - what is the leave policy
       - explain medical leave
+  policy_documents:
+    examples:
+      - policy documents
+      - sync policies
+    direct_examples:
+      - what policy documents do you have
+      - sync company policies
   out_of_scope:
     examples:
       - unrelated question

@@ -27,19 +27,19 @@ def load_employee_context(state: GraphState, services: RuntimeServices) -> dict[
         "structured_operation": {},
         "response": "",
         "citations": [],
-        "grounding_passed": False,
+        "ensure_passed": False,
         "pending_changes": {},
         "previous_request_history": state.get("request_history", ""),
         "request_history": "",
     }
 
 
-def grounding_guardrail(state: GraphState) -> dict[str, bool | str]:
+def ensure_response(state: GraphState) -> dict[str, bool | str]:
     """Ensure every feature returned a non-empty answer."""
     response = state.get("response", "").strip()
     if not response:
-        return {"grounding_passed": False, "response": "I could not complete that request."}
-    return {"grounding_passed": True}
+        return {"ensure_passed": False, "response": "I could not complete that request."}
+    return {"ensure_passed": True}
 
 
 def response_formatter(state: GraphState) -> dict[str, Any]:
@@ -109,7 +109,7 @@ def build_main_graph(services: RuntimeServices) -> Any:
     for _intent, (node_name, subgraph) in routes.items():
         graph.add_node(node_name, subgraph)
     graph.add_node("out_of_scope", lambda state: out_of_scope(state, services))
-    graph.add_node("grounding_guardrail", grounding_guardrail)
+    graph.add_node("ensure_response", ensure_response)
     graph.add_node("response_formatter", response_formatter)
     graph.add_edge(START, "load_employee_context")
     graph.add_edge("load_employee_context", "intent_router")
@@ -121,7 +121,7 @@ def build_main_graph(services: RuntimeServices) -> Any:
         {node_name: node_name for node_name in route_map.values()},
     )
     for node_name in set(route_map.values()):
-        graph.add_edge(node_name, "grounding_guardrail")
-    graph.add_edge("grounding_guardrail", "response_formatter")
+        graph.add_edge(node_name, "ensure_response")
+    graph.add_edge("ensure_response", "response_formatter")
     graph.add_edge("response_formatter", END)
     return graph.compile(checkpointer=services.checkpointer)

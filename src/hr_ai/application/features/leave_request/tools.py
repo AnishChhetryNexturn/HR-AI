@@ -218,6 +218,43 @@ def parse_expected_leave_reply(
     return {}
 
 
+def looks_like_leave_follow_up(message: str, services: RuntimeServices) -> bool:
+    """Detect date or leave-type replies that belong to a leave request draft."""
+    if re.search(
+        r"\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|"
+        r"today|tomorrow|morning|afternoon|first half|second half|"
+        r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+        r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|"
+        r"dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?|"
+        r"\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|"
+        r"apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|"
+        r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?))\b",
+        message,
+        re.IGNORECASE,
+    ):
+        return True
+    mappings = services.settings.zoho.get("leave_type_names", {})
+    terms = [category.replace("_", " ") for category in services.leave_rules.leave_categories]
+    if isinstance(mappings, dict):
+        terms.extend(str(value) for value in mappings.values() if isinstance(value, str))
+    normalized = " ".join(
+        "".join(
+            character.casefold() if character.isalnum() else " " for character in message
+        ).split()
+    )
+    has_type = any(
+        term
+        and " ".join(
+            "".join(
+                character.casefold() if character.isalnum() else " " for character in term
+            ).split()
+        )
+        in normalized
+        for term in terms
+    )
+    return has_type and len(message.split()) <= 5
+
+
 def _parse_leave_type(message: str, services: RuntimeServices) -> str | None:
     mappings = services.settings.zoho.get("leave_type_names", {})
     options: list[tuple[int, str, str]] = []

@@ -16,7 +16,7 @@ class GraphState(TypedDict, total=False):
     structured_leave_draft: dict[str, Any]
     response: str
     citations: list[str]
-    grounding_passed: bool
+    ensure_passed: bool
     pending_changes: dict[str, str]
     leave_conflict_ids: list[str]
     last_submitted_request: dict[str, str]

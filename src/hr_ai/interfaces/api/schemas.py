@@ -83,10 +83,3 @@ class LeavePreviewResponse(BaseModel):
     eligible: bool
     reason: str
     calendar_note: str = ""
-
-
-# class AttendancePunchRequest(BaseModel):
-#     """An explicitly confirmed attendance punch with browser-provided location."""
-
-#     confirmed: bool
-#     location: AttendanceLocation
