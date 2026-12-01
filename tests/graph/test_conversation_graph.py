@@ -78,6 +78,7 @@ def test_low_confidence_policy_refuses_without_answer_or_verifier_call() -> None
     container.policy_retriever.retrieve = lambda query, limit: [
         PolicyChunk(chunk_id="weak", text="irrelevant", source="unrelated.md", score=0.01)
     ]
+    container.employee_policy_store.retrieve = lambda employee_id, query, limit: []
     graph = build_main_graph(container)
     result = graph.invoke(
         {"employee_id": "E1001", "message": "What is the medical leave policy?"},
