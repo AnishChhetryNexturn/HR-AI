@@ -93,17 +93,29 @@ class SQLiteEmployeePolicyStore(EmployeePolicyStore):
                     ],
                 )
 
+    def imported_document_ids(self, employee_id: str) -> set[str]:
+        with closing(sqlite3.connect(self.database_path, timeout=30)) as connection:
+            rows = connection.execute(
+                "SELECT DISTINCT document_id FROM employee_policy_chunks WHERE employee_key = ?",
+                (self._employee_key(employee_id),),
+            )
+            return {row[0] for row in rows}
+
     def retrieve(
         self,
         employee_id: str,
         query: str,
         limit: int,
+        *,
+        document_ids: set[str] | None = None,
     ) -> list[PolicyChunk]:
+        if document_ids == set():
+            return []
         employee_key = self._employee_key(employee_id)
         with closing(sqlite3.connect(self.database_path, timeout=30)) as connection, connection:
             rows = connection.execute(
                 """
-                SELECT chunk_id, source, text
+                SELECT chunk_id, source, text, document_id
                 FROM employee_policy_chunks
                 WHERE employee_key = ?
                 """,
@@ -112,5 +124,6 @@ class SQLiteEmployeePolicyStore(EmployeePolicyStore):
         chunks = [
             PolicyChunk(chunk_id=str(row[0]), source=str(row[1]), text=str(row[2]), score=0)
             for row in rows
+            if document_ids is None or row[3] in document_ids
         ]
         return rank_policy_chunks(chunks, query, limit)

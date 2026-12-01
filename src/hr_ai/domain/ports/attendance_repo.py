@@ -63,3 +63,12 @@ class RegularizationStatusRepository(Protocol):
     def get_regularization_request(
         self, employee_id: str, request_id: str
     ) -> RegularizationRequest: ...
+
+
+@runtime_checkable
+class AttendanceAbsenceRepository(Protocol):
+    """Read dates explicitly recorded as absent."""
+
+    def get_absent_dates(
+        self, employee_id: str, start_date: date, end_date: date
+    ) -> list[date]: ...

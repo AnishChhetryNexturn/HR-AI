@@ -71,14 +71,26 @@ def test_sync_makes_document_text_retrievable_with_file_name_citation(tmp_path: 
 
     imported = service.sync("E1001", ["annual-leave"])
 
-    results = retrieve_policy(services, "How many annual leave days are provided?", "E1001")
+    catalog = service.list_documents("E1001")
+    results = retrieve_policy(
+        services, "How many annual leave days are provided?", "E1001", catalog
+    )
     assert [document.name for document in imported] == ["Annual Leave Policy.md"]
     assert results
     assert results[0].source == "Annual Leave Policy.md"
     assert results[0].text == "Annual leave provides 12 paid days each year."
     assert not employee_policy_store.retrieve("E1002", "annual leave days", 4)
-    assert not retrieve_policy(services, "annual leave days")
-    assert retrieve_policy(services, "shared policy", "E1001")[0].source == "shared.md"
+    assert not retrieve_policy(services, "shared policy", "E1001", catalog)
+    assert not retrieve_policy(services, "annual leave days", "E1001", [])
+    employee_policy_store.replace_documents(
+        "E1001",
+        {
+            "shared.md": [
+                PolicyChunk(chunk_id="local-0", source="shared.md", text="Local rule", score=0)
+            ]
+        },
+    )
+    assert not retrieve_policy(services, "Local rule", "E1001", catalog)
     restored_store = SQLiteEmployeePolicyStore(store_path)
     assert restored_store.retrieve("E1001", "annual leave days", 4)
     assert auditor.events[0].action == "policy_documents_synced"

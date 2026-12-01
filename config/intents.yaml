@@ -209,14 +209,30 @@ intents:
     examples:
       - what is the leave policy
       - explain medical leave
+    exact_examples:
+      - tell me about leave policies
+      - tell me about the leave policy
   policy_documents:
     examples:
       - policy documents
       - sync policies
+      - list the files available
+      - show me the available policy files
+      - import a policy document
+      - import the certification policy file
     direct_examples:
       - what policy documents do you have
       - sync company policies
       - sync files
+      - list policy files
+      - list Zoho files
+      - import policy files
+    exact_examples:
+      - list the files available
+      - list the policy files available
+      - list available files
+      - list available policy files
+      - show me the available policy files
   out_of_scope:
     examples:
       - unrelated question

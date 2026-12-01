@@ -25,6 +25,8 @@ class GraphState(TypedDict, total=False):
     awaiting_detail: str
     pending_status_id: str
     pending_status_service: str
+    previous_operation: str
+    absent_dates: list[str]
     pending_action: str
     pending_leave_message: str
     pending_regularization: dict[str, str]

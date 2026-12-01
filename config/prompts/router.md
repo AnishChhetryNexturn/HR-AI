@@ -1,7 +1,10 @@
 Choose one intent from the configured intent list that best matches the current user message.
 Distinguish informational questions from requested actions: balance or eligibility questions are
 not leave applications; an explicit request to apply/request leave is leave_request; live
-check-in and check-out actions are out_of_scope. Questions about today's recorded check-in,
+check-in and check-out actions are out_of_scope. Questions about what an HR policy says,
+including its rules, limits, or requirements, are policy_qa. An employee-specific balance,
+eligibility calculation, or request status uses its corresponding workflow.
+Questions about today's recorded check-in,
 check-out, or current shift status are attendance_status. Correcting a past or missing punch is
 attendance_regularization. Looking up the current approval or status of one existing request
 (including "this request" or "the one I just submitted") is request_status. Listing multiple

@@ -64,7 +64,25 @@ def build_graph(services: RuntimeServices) -> Any:
         if not isinstance(repository, RegularizationRepository):
             return {"response": "No, I need a Zoho People connection to apply for regularization."}
 
-        outcome = _collect_or_open_form(state, services)
+        absent_dates = (
+            state.get("absent_dates", []) if (operation == "regularization.from_absences") else []
+        )
+        if absent_dates:
+            first, last = (date.fromisoformat(day) for day in (absent_dates[0], absent_dates[-1]))
+            if (last - first).days >= 31:
+                return {"response": "Ask me to check up to 31 days at a time for regularization."}
+            outcome: dict[str, Any] = {
+                "kind": "regularization_confirmation",
+                "absent_dates": absent_dates,
+                "intro": (
+                    "Enter the actual punch times for the dates you worked. "
+                    "Preview and confirm your corrections before submitting."
+                ),
+            }
+            if len(absent_dates) == 1:
+                outcome["draft"] = {"worked_date": absent_dates[0]}
+        else:
+            outcome = _collect_or_open_form(state, services)
         if "kind" not in outcome:
             return outcome
         cleared: dict[str, Any] = {"pending_action": "", "pending_regularization": {}}
@@ -105,11 +123,17 @@ def build_graph(services: RuntimeServices) -> Any:
                 window = None
             elif "window" in payload:
                 batch = RegularizationRangeConfirmation.model_validate(payload)
+                if absent_dates and any(
+                    punch.worked_date.isoformat() not in absent_dates for punch in batch.punches
+                ):
+                    raise ConflictError("Choose only dates from the absence results.")
                 current = prepare_range(repository, employee_id, batch.window, batch.punches, now)
                 expected = batch.expected
                 window = batch.window
             else:
                 single = RegularizationConfirmation.model_validate(payload)
+                if absent_dates and single.punch.worked_date.isoformat() not in absent_dates:
+                    raise ConflictError("Choose only dates from the absence results.")
                 current = [prepare_correction(repository, employee_id, single.punch, now)]
                 expected = [single.expected]
                 window = None

@@ -24,6 +24,7 @@ def load_employee_context(state: GraphState, services: RuntimeServices) -> dict[
         "message": request or original,
         "greeting": f"{greeting.group(1).capitalize()}!" if greeting and request else "",
         "intent": "",
+        "previous_operation": state.get("structured_operation", {}).get("operation", ""),
         "structured_operation": {},
         "response": "",
         "citations": [],

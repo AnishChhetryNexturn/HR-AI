@@ -8,14 +8,12 @@ from typing import Any
 from hr_ai.domain.ports.attendance_repo import AttendanceRepository
 from hr_ai.domain.ports.auditor import Auditor
 from hr_ai.domain.ports.auth import Authenticator
-from hr_ai.domain.ports.embedding_provider import EmbeddingProvider
 from hr_ai.domain.ports.employee_policy_store import EmployeePolicyStore
 from hr_ai.domain.ports.employee_repo import EmployeeRepository
 from hr_ai.domain.ports.leave_repo import LeaveRepository
 from hr_ai.domain.ports.llm_provider import LLMProvider
 from hr_ai.domain.ports.oauth_login import OAuthLogin
 from hr_ai.domain.ports.policy_document_source import PolicyDocumentSource
-from hr_ai.domain.ports.policy_retriever import PolicyRetriever
 from hr_ai.domain.rules.rule_engine import LeaveRuleEngine
 from hr_ai.domain.rules.rule_loader import load_yaml_model
 from hr_ai.domain.rules.rule_models import FieldPolicy, LeaveRules, RetrievalRules
@@ -24,8 +22,6 @@ from hr_ai.domain.services.eligibility_service import EligibilityService
 from hr_ai.infrastructure.auth.jwt_auth import JwtAuthenticator
 from hr_ai.infrastructure.auth.mock_auth import MockAuthenticator
 from hr_ai.infrastructure.auth.zoho_people_oauth import ZohoPeopleOAuthAuthenticator
-from hr_ai.infrastructure.embeddings.fake_embedding import FakeEmbeddingProvider
-from hr_ai.infrastructure.embeddings.gemini_embedding import GeminiEmbeddingProvider
 from hr_ai.infrastructure.hrms.mock.attendance import MockAttendanceRepository
 from hr_ai.infrastructure.hrms.mock.employee import MockEmployeeRepository
 from hr_ai.infrastructure.hrms.mock.leave import MockLeaveRepository
@@ -46,8 +42,6 @@ from hr_ai.infrastructure.persistence.postgres_auditor import PostgresAuditor
 from hr_ai.infrastructure.persistence.sqlite_employee_policy_store import (
     SQLiteEmployeePolicyStore,
 )
-from hr_ai.infrastructure.retrieval.in_memory.retriever import InMemoryPolicyRetriever
-from hr_ai.infrastructure.retrieval.pgvector.retriever import PgVectorPolicyRetriever
 from hr_ai.settings import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -61,12 +55,10 @@ class RuntimeContainer:
     employee_repo: EmployeeRepository
     leave_repo: LeaveRepository
     attendance_repo: AttendanceRepository
-    policy_retriever: PolicyRetriever
     employee_policy_store: EmployeePolicyStore
     llm: LLMProvider
     auditor: Auditor
     policy_document_source: PolicyDocumentSource
-    embedding_provider: EmbeddingProvider
     auth: Authenticator
     oauth_login: OAuthLogin | None
     checkpointer: Any
@@ -123,7 +115,6 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
     if database_mode == "postgres":
         if not database_url:
             raise ValueError("HR_AI_DATABASE_URL is required when database.mode=postgres")
-        settings.adapters["policy_retriever"] = "pgvector"
         settings.adapters["auditor"] = "postgres"
         settings.adapters["checkpointer"] = "postgres"
         _initialize_postgres(database_url)
@@ -220,35 +211,6 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
     employee_repo = construct(employee_factories, "employee_repo")
     leave_repo = construct(leave_factories, "leave_repo")
     attendance_repo = construct(attendance_factories, "attendance_repo")
-    embedding_provider: EmbeddingProvider
-    embedding_provider_name = str(settings.embeddings.get("provider", "fake"))
-    embedding_dimension = int(settings.embeddings.get("dimension", 256))
-    if embedding_provider_name == "gemini" and settings.gemini.get("api_key", ""):
-        embedding_provider = GeminiEmbeddingProvider(
-            api_key=settings.gemini.get("api_key", ""),
-            model=str(settings.embeddings.get("model", "embedding-001")),
-            dimension=embedding_dimension,
-        )
-    else:
-        embedding_provider = FakeEmbeddingProvider(dimension=embedding_dimension)
-    retriever_factories: dict[str, Any] = {
-        "in_memory": InMemoryPolicyRetriever,
-        "pgvector": PgVectorPolicyRetriever,
-    }
-    if _adapter_name(settings, "policy_retriever") == "in_memory":
-        retriever_kwargs: dict[str, Any] = {"policy_dir": ROOT / "data" / "policies"}
-    else:
-        retriever_kwargs = {
-            "database_url": database_url,
-            "embedding_provider": embedding_provider,
-            "rrf_k": int(settings.retrieval.get("rrf_k", 60)),
-            "use_vector_search": not isinstance(embedding_provider, FakeEmbeddingProvider),
-        }
-    policy_retriever = construct(
-        retriever_factories,
-        "policy_retriever",
-        **retriever_kwargs,
-    )
     llm_provider = _adapter_name(settings, "llm_provider")
 
     def models_for(provider: str) -> dict[str, str]:
@@ -311,21 +273,17 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
             settings.zoho.get("policy_documents", {}),
         )
     else:
-        policy_document_source = MockPolicyDocumentSource(
-            ROOT / "src" / "hr_ai" / "infrastructure" / "hrms" / "mock" / "data" / "policies"
-        )
+        policy_document_source = MockPolicyDocumentSource()
     employee_policy_store = SQLiteEmployeePolicyStore()
     return RuntimeContainer(
         settings=settings,
         employee_repo=employee_repo,
         leave_repo=leave_repo,
         attendance_repo=attendance_repo,
-        policy_retriever=policy_retriever,
         employee_policy_store=employee_policy_store,
         llm=llm,
         auditor=auditor,
         policy_document_source=policy_document_source,
-        embedding_provider=embedding_provider,
         auth=auth,
         oauth_login=oauth_login,
         checkpointer=checkpointer,
