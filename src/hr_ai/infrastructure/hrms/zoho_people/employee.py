@@ -116,61 +116,6 @@ class ZohoEmployeeRepository:
             )
         return self._map_employee(employee_id, verified_record_id, verified_record)
 
-    def diagnose_address_read_back(self, employee_id: str) -> dict[str, Any]:
-        """Describe the signed-in employee's address response without returning address values."""
-        _, record = self._find_record(employee_id)
-        write_labels = {
-            field: self._profile_update_fields[field]
-            for field in sorted(ADDRESS_FIELDS)
-            if field in self._profile_update_fields
-        }
-        read_labels = {
-            field: self._employee_fields.get(field, label) for field, label in write_labels.items()
-        }
-        resolved = self._resolve_read_back_labels(employee_id, record, read_labels)
-        return {
-            "configured_write_labels": write_labels,
-            "configured_read_labels": read_labels,
-            "record_address_fields": {
-                key: self._address_value_shape(value)
-                for key, value in record.items()
-                if key in read_labels.values()
-                or key in write_labels.values()
-                or re.match(r"^(?:present|pres|permanent|perm)?[ _-]*address", key, re.I)
-            },
-            "resolved_address_fields": {
-                field: self._address_value_shape(self._read_back_value(field, resolved, label))
-                if label in resolved or f"{label}.childValues" in resolved
-                else {"type": "missing"}
-                for field, label in read_labels.items()
-            },
-        }
-
-    @classmethod
-    def _address_value_shape(cls, value: object, depth: int = 0) -> dict[str, Any]:
-        shape: dict[str, Any] = {"type": type(value).__name__}
-        if depth >= 3:
-            return shape
-        if isinstance(value, dict):
-            shape["fields"] = {
-                key: cls._address_value_shape(child, depth + 1)
-                for key, child in list(value.items())[:30]
-                if isinstance(key, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_ -]{0,39}", key)
-            }
-        elif isinstance(value, list):
-            shape["length"] = len(value)
-            shape["items"] = [cls._address_value_shape(item, depth + 1) for item in value[:2]]
-        elif isinstance(value, str):
-            stripped = value.strip()
-            shape["empty"] = not stripped
-            if stripped.startswith(("{", "[")):
-                try:
-                    parsed = json.loads(stripped)
-                except ValueError:
-                    return shape
-                shape["encoded"] = cls._address_value_shape(parsed, depth + 1)
-        return shape
-
     def _resolve_read_back_labels(
         self, employee_id: str, record: dict[str, Any], read_labels: dict[str, str]
     ) -> dict[str, Any]:

@@ -170,28 +170,6 @@ def test_zoho_address_update_sends_and_verifies_address_components(
     http_client.close()
 
 
-def test_zoho_address_diagnostic_reports_both_shapes_without_values() -> None:
-    data = _employee_response()
-    record = data["response"]["result"][0]["zoho-record-1"][0]
-    record["Present_Address"] = '{"ADDRESS1":"redacted-source-value"}'
-    record["Permanent_Address"] = {"CITY": {"displayValue": "redacted-source-value"}}
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        assert request.method == "GET"
-        assert request.url.path.endswith("/getRecords")
-        return httpx.Response(200, json=data)
-
-    client, http_client = _client(httpx.MockTransport(respond))
-    labels = {"present_address": "Present_Address", "address": "Permanent_Address"}
-    repository = ZohoEmployeeRepository(client, labels, labels)
-    diagnostics = repository.diagnose_address_read_back("E1001")
-    fields = diagnostics["resolved_address_fields"]
-    assert fields["present_address"]["encoded"]["fields"]["ADDRESS1"]["type"] == "str"
-    assert fields["address"]["fields"]["CITY"]["fields"]["displayValue"]["type"] == "str"
-    assert "redacted-source-value" not in json.dumps(diagnostics)
-    http_client.close()
-
-
 def test_zoho_profile_read_back_resolves_display_label_using_form_metadata() -> None:
     paths: list[str] = []
 
@@ -248,6 +226,22 @@ def test_zoho_profile_update_fails_when_saved_value_cannot_be_verified() -> None
         repository.update_profile("E1001", {"phone": "+1-555-0155"})
 
     http_client.close()
+
+
+def test_zoho_attendance_summary_returns_zero_when_no_days_are_scheduled() -> None:
+    client, http_client = _client(httpx.MockTransport(
+        lambda _request: httpx.Response(200, json={"attendanceDetails": {
+            "2026-12-01": {"Status": "Earned Leave"},
+            "2026-12-02": {"Status": ""},
+            "2026-12-05": {"Status": "Weekend"},
+        }})
+    ))
+    with http_client:
+        repository = ZohoAttendanceRepository(
+            client, {"Present"}, {"Absent"}, {"Present", "Absent"}
+        )
+        summary = repository.get_summary("E1001", date(2026, 12, 1), date(2026, 12, 31))
+    assert (summary.scheduled_days, summary.present_days, summary.unpaid_days) == (0, 0, 0)
 
 
 def test_zoho_leave_and_attendance_data_are_mapped_to_domain_records() -> None:

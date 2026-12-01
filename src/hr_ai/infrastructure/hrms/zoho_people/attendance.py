@@ -41,6 +41,26 @@ class ZohoAttendanceRepository:
 
     def get_summary(self, employee_id: str, start_date: date, end_date: date) -> AttendanceRecord:
         """Summarize Zoho's per-day attendance report over the requested period."""
+        report = self._get_attendance_report(employee_id, start_date, end_date)
+        if not isinstance(report, dict):
+            raise RuntimeError("Zoho attendance report returned an invalid response")
+        statuses = [
+            str(item.get("Status", "")).casefold()
+            for item in report.values()
+            if isinstance(item, dict) and "Status" in item
+        ]
+        if not statuses:
+            raise NotFoundError(f"Attendance for {employee_id!r} was not found")
+        return AttendanceRecord(
+            employee_id=employee_id,
+            period_start=start_date,
+            period_end=end_date,
+            scheduled_days=float(sum(status in self._scheduled_statuses for status in statuses)),
+            present_days=float(sum(status in self._present_statuses for status in statuses)),
+            unpaid_days=float(sum(status in self._unpaid_statuses for status in statuses)),
+        )
+
+    def _get_attendance_report(self, employee_id: str, start_date: date, end_date: date) -> Any:
         result = self._client.get(
             employee_id,
             "/people/api/attendance/getUserReport",
@@ -51,25 +71,7 @@ class ZohoAttendanceRepository:
                 "dateFormat": "yyyy-MM-dd",
             },
         )
-        report: Any = result.get("attendanceDetails", result)
-        if not isinstance(report, dict):
-            raise RuntimeError("Zoho attendance report returned an invalid response")
-        statuses = [
-            str(item.get("Status", "")).casefold()
-            for item in report.values()
-            if isinstance(item, dict)
-        ]
-        scheduled = [status for status in statuses if status in self._scheduled_statuses]
-        if not scheduled:
-            raise NotFoundError(f"Attendance for {employee_id!r} was not found")
-        return AttendanceRecord(
-            employee_id=employee_id,
-            period_start=start_date,
-            period_end=end_date,
-            scheduled_days=float(len(scheduled)),
-            present_days=float(sum(status in self._present_statuses for status in statuses)),
-            unpaid_days=float(sum(status in self._unpaid_statuses for status in statuses)),
-        )
+        return result.get("attendanceDetails", result)
 
     def get_entries(
         self, employee_id: str, start_date: date, end_date: date
