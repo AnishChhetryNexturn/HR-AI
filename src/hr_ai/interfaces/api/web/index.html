@@ -264,7 +264,7 @@
       </main>
     </div>
     <script>
-      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, dailyEntries: [], authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
+      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, attendanceError: null, dailyEntries: [], dailyAttendanceError: null, authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
         days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -713,11 +713,18 @@
         const record = state.attendance || {};
         const ratio = record.scheduled_days ? Math.round((record.present_days / record.scheduled_days) * 100) : 0;
         const punches = state.dailyEntries.map((entry) => `<div class="request-row"><div><div class="request-type">${safe(entry.attendance_date)}</div><div class="request-dates">Check in: ${safe(entry.check_in ? new Date(entry.check_in).toLocaleTimeString() : "—")} · Check out: ${safe(entry.check_out ? new Date(entry.check_out).toLocaleTimeString() : "—")}</div></div><span class="status-tag">${entry.check_in && !entry.check_out ? "On shift" : "Recorded"}</span></div>`).join("") || '<div class="empty">No punches recorded today.</div>';
+        const dailyError = state.dailyAttendanceError
+          ? `<p class="empty" role="status">Today's punches couldn't be loaded. ${safe(state.dailyAttendanceError)}</p>`
+          : "";
+        const summaryError = state.attendanceError
+          ? `<p class="empty" role="status">Attendance summary couldn't be loaded. ${safe(state.attendanceError)}</p>`
+          : "";
         return `${pageHeading("Time & attendance", "Attendance", "Review today's recorded punches and your attendance summary.")}
           <article class="card">${cardHead("Today's attendance")}
-            <div class="request-list" style="margin-top:16px">${punches}</div>
+            <div class="request-list" style="margin-top:16px">${dailyError || punches}</div>
           </article>
           <article class="card recent-card">${cardHead("Attendance summary", record.period_start && record.period_end ? `${safe(record.period_start)} to ${safe(record.period_end)}` : "Current month", '<span class="pill">Summary</span>')}
+            ${summaryError}
             <div class="grid metric-grid"><div class="metric"><div class="metric-label">Scheduled days</div><div class="metric-value">${safe(record.scheduled_days ?? "—")}</div></div><div class="metric"><div class="metric-label">Present days</div><div class="metric-value">${safe(record.present_days ?? "—")}</div></div><div class="metric"><div class="metric-label">Unpaid days</div><div class="metric-value">${safe(record.unpaid_days ?? "—")}</div></div></div>
             <div style="margin-top:22px"><div class="leave-row-head"><span>Attendance rate</span><span>${record.scheduled_days ? `${ratio}%` : "—"}</span></div><div class="progress" style="height:9px"><span style="width:${ratio}%"></span></div></div>
           </article>`;
@@ -847,6 +854,17 @@
         document.getElementById("top-role").textContent = profile.job_title;
         document.getElementById("logout").hidden = !state.authRequired;
       }
+      async function loadAttendanceData() {
+        const [summary, daily] = await Promise.allSettled([
+          api("/attendance"), api("/attendance/today")
+        ]);
+        return {
+          attendance: summary.status === "fulfilled" ? summary.value : null,
+          attendanceError: summary.status === "rejected" ? summary.reason.message : null,
+          dailyEntries: daily.status === "fulfilled" ? daily.value : [],
+          dailyAttendanceError: daily.status === "rejected" ? daily.reason.message : null
+        };
+      }
       async function loadWorkspace() {
         try {
           const auth = await api("/auth/status");
@@ -860,10 +878,10 @@
             (balances) => ({ balances, error: null }),
             (error) => ({ balances: null, error: error.message })
           );
-          const [profile, balanceResult, requests, attendance, dailyEntries] = await Promise.all([
-            api("/me"), balancesPromise, api("/leave/requests"), api("/attendance"), api("/attendance/today")
+          const [profile, balanceResult, requests, attendanceData] = await Promise.all([
+            api("/me"), balancesPromise, api("/leave/requests"), loadAttendanceData()
           ]);
-          Object.assign(state, { profile, requests, attendance, dailyEntries });
+          Object.assign(state, { profile, requests, ...attendanceData });
           state.balances = balanceResult.balances || [];
           state.balanceError = balanceResult.error;
           updateHeader();
@@ -1029,10 +1047,10 @@ Reason: ${reason}`;
         catch (error) { showNotice(error.message, true); }
       }
       async function refreshHrData() {
-        const [profile, balances, requests, attendance, dailyEntries] = await Promise.all([
-          api("/me"), api("/leave/balances"), api("/leave/requests"), api("/attendance"), api("/attendance/today")
+        const [profile, balances, requests, attendanceData] = await Promise.all([
+          api("/me"), api("/leave/balances"), api("/leave/requests"), loadAttendanceData()
         ]);
-        Object.assign(state, { profile, balances, requests, attendance, dailyEntries });
+        Object.assign(state, { profile, balances, requests, ...attendanceData });
         updateHeader();
         renderPage();
       }
