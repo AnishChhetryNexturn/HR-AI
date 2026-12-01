@@ -50,5 +50,7 @@ def requests_regularization_cancellation(message: str) -> bool:
             re.IGNORECASE,
         )
         and re.search(r"\bregulari[sz]ation\b", message, re.IGNORECASE)
-        and not re.search(r"\b(?:draft|cancelled|canceled|withdrawn)\b", message, re.IGNORECASE)
+        and not re.search(
+            r"\b(?:draft|cancelled|canceled|withdrawn)\b", message, re.IGNORECASE
+        )
     )
