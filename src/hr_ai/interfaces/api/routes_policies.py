@@ -13,13 +13,14 @@ bearer = HTTPBearer(auto_error=False)
 
 class PolicySyncRequest(BaseModel):
     confirmed: bool = False
+    document_ids: list[str] | None = None
 
 
 @router.get("/documents")
 def list_policy_documents(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> list[dict[str, str]]:
+) -> list[dict[str, str | bool]]:
     container = get_container(request)
     employee_id = authenticate_employee(container, credentials, request)
     documents = container.policy_document_source.list_documents(employee_id)
@@ -29,6 +30,9 @@ def list_policy_documents(
             "name": document.name,
             "source": document.source,
             "updated_at": document.updated_at.isoformat(),
+            "supported": document.supported,
+            "category": document.category or "",
+            "importable": document.importable,
         }
         for document in documents
     ]
@@ -44,8 +48,11 @@ def sync_policy_documents(
         raise HTTPException(status_code=400, detail="Explicit confirmation is required")
     container = get_container(request)
     employee_id = authenticate_employee(container, credentials, request)
-    service = PolicyDocumentSyncService(container, container.embedding_provider)
-    documents = service.sync(employee_id)
+    service = PolicyDocumentSyncService(container)
+    try:
+        documents = service.sync(employee_id, body.document_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {
         "synchronized": len(documents),
         "documents": [document.name for document in documents],

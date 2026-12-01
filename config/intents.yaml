@@ -216,6 +216,7 @@ intents:
     direct_examples:
       - what policy documents do you have
       - sync company policies
+      - sync files
   out_of_scope:
     examples:
       - unrelated question

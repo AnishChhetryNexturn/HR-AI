@@ -15,12 +15,17 @@ def build_graph(services: RuntimeServices) -> Any:
         message = state["message"].strip()
         wants_sync = bool(re.search(r"\b(?:sync|refresh|update)\b", message, re.IGNORECASE))
         employee_id = state["employee_id"]
-        documents = sync_service.list_documents(employee_id)
+        documents = [
+            document for document in sync_service.list_documents(employee_id) if document.importable
+        ]
         if not wants_sync:
             if not documents:
                 return {"response": "No policy documents are available to you."}
             available_names = ", ".join(document.name for document in documents)
             return {"response": f"Available policy documents: {available_names}"}
+
+        if not documents:
+            return {"response": "No policy documents are available to synchronize."}
 
         names = [document.name for document in documents]
         confirmation = interrupt(
@@ -34,11 +39,12 @@ def build_graph(services: RuntimeServices) -> Any:
         )
         if not approved:
             return {"response": "No policy documents were synchronized."}
-        sync_service.sync(employee_id)
+        synchronized = sync_service.sync(employee_id)
         return {
             "response": (
-                f"Synchronized {len(names)} policy document(s): " + ", ".join(names)
-                if names
+                f"Synchronized {len(synchronized)} policy document(s): "
+                + ", ".join(document.name for document in synchronized)
+                if synchronized
                 else "No policy documents were available to synchronize."
             )
         }

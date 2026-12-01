@@ -303,9 +303,14 @@ organization for local testing:
 3. Check `zoho.employee_fields`, `zoho.profile_update_fields`,
    `zoho.leave_type_names`, and `zoho.attendance` in `config/app.yaml` against
    the field names, leave names, attendance statuses, and organization timezone
-   used by your Zoho People organization. The OAuth scopes must permit employee
-   profile updates, leave reads/creation, and attendance reads and regularization. Do not guess
-   leave-type mappings.
+   used by your Zoho People organization. The default OAuth scopes include
+   `ZOHOPEOPLE.files.ALL`, which Zoho documents for Files API listing and
+   downloads, as well as scopes for employee profile updates, leave reads and
+   creation, and attendance reads and regularization. If you set
+   `HR_AI_ZOHO_SCOPES`, include all scopes required by the enabled features.
+   Files access requires the full `files.ALL` scope documented by Zoho; verify
+   this permission is acceptable for your organization before authorizing.
+   Do not guess leave-type mappings.
    A leave rule with `entitlement_days: null` trusts Zoho's available balance
    as the request limit instead of applying a separate local entitlement cap.
 4. Start the server and open `http://localhost:8000`; employees sign in through
@@ -376,10 +381,30 @@ offline and clears conversation history on process restart.
 
 ## Policy document sync
 
-Policy documents can be listed through `GET /policies/documents`. Syncing them
-requires `POST /policies/sync` with explicit `{"confirmed": true}` and an
-authenticated employee. The mock adapter reads fixture files under
+The **Policy files** section lists all Zoho organization files, including
+unsupported formats. Select individual readable files,
+then use **Sync selected** to import only those choices. PDF, DOCX, Markdown,
+and plain-text files are supported; legacy `.doc` files and other formats are
+shown but cannot be indexed. The page reports the names and count of files whose
+text was successfully extracted and indexed. You can also list files through
+`GET /policies/documents`. Syncing requires `POST /policies/sync` with explicit
+`{"confirmed": true}` and an authenticated employee; an optional `document_ids`
+list limits the sync to selected files. The API includes category metadata, but
+categories do not filter which files are listed or synced. The mock adapter reads fixture files under
 `src/hr_ai/infrastructure/hrms/mock/data/policies/`. Zoho mode uses the
-configured Zoho People Files API path and the signed-in employee token. Syncing
-always pauses for confirmation in chat and only writes policy chunks or records
-an audit event after approval.
+Zoho People Files API `GET /people/api/files/getAllFiles` and
+`GET /people/api/files/downloadFile?fileId=...`, using the signed-in employee
+token. The Zoho OAuth grant must include `ZOHOPEOPLE.files.ALL`; restart the
+app and sign in again after adding this scope so Zoho can issue a token with
+Files access. A 401 can indicate an expired token or a missing API scope, so
+verify the granted scopes if signing in again does not resolve it. The
+document ID, name, date, and category map to `fileID`, `fileName`, `fileDate`,
+and `fileCatName` from `response.result`. Syncing always pauses for confirmation
+in chat and only indexes policy text or records an audit event after approval.
+Imported passages are stored in a per-employee SQLite database outside the
+repository, so they remain available after an app restart without adding Zoho
+content to the shared `data/policies/` corpus. On Windows the default path is
+`%LOCALAPPDATA%\HR-AI\policy_documents.sqlite3`; on other systems it uses the
+platform's user data directory. The database is not application-encrypted;
+protect the service account and its backups with your organization's storage
+controls. This local store is for a single-host deployment.

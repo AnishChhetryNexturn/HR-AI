@@ -1,3 +1,4 @@
+import logging
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
@@ -8,6 +9,8 @@ from hr_ai.application.guardrails.grounding_verifier import has_citations, verif
 from hr_ai.application.guardrails.refusal import refusal_response
 from hr_ai.application.runtime import RuntimeServices
 from hr_ai.domain.entities.policy import PolicyChunk
+
+logger = logging.getLogger(__name__)
 
 
 class PolicyQAState(GraphState, total=False):
@@ -22,18 +25,34 @@ class PolicyQAState(GraphState, total=False):
     citation_valid: bool
 
 
+def _is_short_follow_up(message: str) -> bool:
+    words = message.split()
+    return len(words) <= 4
+
+
 def build_graph(services: RuntimeServices) -> Any:
     def retrieve(state: PolicyQAState) -> dict[str, list[PolicyChunk]]:
-        previous_user_message = next(
-            (
-                item["content"]
-                for item in reversed(state.get("conversation", []))
-                if item.get("role") == "user"
-            ),
-            "",
-        )
-        query = " ".join(part for part in (previous_user_message, state["message"]) if part)
-        return {"retrieved_chunks": retrieve_policy(services, query)}
+        query = state["message"]
+        employee_id = state.get("employee_id")
+        chunks = retrieve_policy(services, query, employee_id)
+        if any(chunk.score >= services.retrieval_rules.minimum_score for chunk in chunks):
+            return {"retrieved_chunks": chunks}
+
+        if _is_short_follow_up(query):
+            previous_user_message = next(
+                (
+                    item["content"]
+                    for item in reversed(state.get("conversation", []))
+                    if item.get("role") == "user"
+                ),
+                "",
+            )
+            if previous_user_message:
+                contextual_query = f"{previous_user_message} {query}"
+                return {
+                    "retrieved_chunks": retrieve_policy(services, contextual_query, employee_id)
+                }
+        return {"retrieved_chunks": chunks}
 
     def relevance_gate(state: PolicyQAState) -> dict[str, list[PolicyChunk]]:
         relevant = [
@@ -77,7 +96,23 @@ def build_graph(services: RuntimeServices) -> Any:
         citations = [source for source in state.get("sources", []) if f"[{source}]" in draft]
         return {"response": draft, "citations": citations}
 
-    def refuse(_state: PolicyQAState) -> dict[str, Any]:
+    def refuse(state: PolicyQAState) -> dict[str, Any]:
+        chunks = state.get("retrieved_chunks", [])
+        if not state.get("relevant_chunks"):
+            stage = "relevance"
+        elif not state.get("verification_passed"):
+            stage = "verification"
+        elif not state.get("citation_valid"):
+            stage = "citation"
+        else:
+            stage = "unknown"
+        top_score = max((chunk.score for chunk in chunks), default=0.0)
+        logger.warning(
+            "Policy answer refused at %s stage (retrieved=%d, top_score=%.3f)",
+            stage,
+            len(chunks),
+            top_score,
+        )
         return {"response": refusal_response(services), "citations": []}
 
     graph = StateGraph(PolicyQAState)

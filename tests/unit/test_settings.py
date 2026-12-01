@@ -15,6 +15,15 @@ def test_yaml_settings_apply_nested_environment_overrides(monkeypatch) -> None:
     assert settings.retrieval["minimum_score"] == 0.75
 
 
+def test_default_zoho_scopes_include_policy_file_access(monkeypatch, tmp_path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("HR_AI_ZOHO_SCOPES", raising=False)
+
+    settings = Settings.from_yaml(ROOT / "config" / "app.yaml")
+
+    assert "ZOHOPEOPLE.files.ALL" in settings.zoho["scopes"].split(",")
+
+
 def test_local_overlay_does_not_replace_main_adapter_selections() -> None:
     settings = Settings.from_yaml()
     assert settings.adapters["employee_repo"] == "mock"

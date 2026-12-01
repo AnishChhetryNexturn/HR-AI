@@ -9,6 +9,7 @@ from hr_ai.domain.ports.attendance_repo import AttendanceRepository
 from hr_ai.domain.ports.auditor import Auditor
 from hr_ai.domain.ports.auth import Authenticator
 from hr_ai.domain.ports.embedding_provider import EmbeddingProvider
+from hr_ai.domain.ports.employee_policy_store import EmployeePolicyStore
 from hr_ai.domain.ports.employee_repo import EmployeeRepository
 from hr_ai.domain.ports.leave_repo import LeaveRepository
 from hr_ai.domain.ports.llm_provider import LLMProvider
@@ -42,6 +43,9 @@ from hr_ai.infrastructure.observability.logging import configure_logging
 from hr_ai.infrastructure.persistence.checkpointer import create_checkpointer
 from hr_ai.infrastructure.persistence.memory_auditor import MemoryAuditor
 from hr_ai.infrastructure.persistence.postgres_auditor import PostgresAuditor
+from hr_ai.infrastructure.persistence.sqlite_employee_policy_store import (
+    SQLiteEmployeePolicyStore,
+)
 from hr_ai.infrastructure.retrieval.in_memory.retriever import InMemoryPolicyRetriever
 from hr_ai.infrastructure.retrieval.pgvector.retriever import PgVectorPolicyRetriever
 from hr_ai.settings import Settings
@@ -58,6 +62,7 @@ class RuntimeContainer:
     leave_repo: LeaveRepository
     attendance_repo: AttendanceRepository
     policy_retriever: PolicyRetriever
+    employee_policy_store: EmployeePolicyStore
     llm: LLMProvider
     auditor: Auditor
     policy_document_source: PolicyDocumentSource
@@ -236,6 +241,8 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
         retriever_kwargs = {
             "database_url": database_url,
             "embedding_provider": embedding_provider,
+            "rrf_k": int(settings.retrieval.get("rrf_k", 60)),
+            "use_vector_search": not isinstance(embedding_provider, FakeEmbeddingProvider),
         }
     policy_retriever = construct(
         retriever_factories,
@@ -307,12 +314,14 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
         policy_document_source = MockPolicyDocumentSource(
             ROOT / "src" / "hr_ai" / "infrastructure" / "hrms" / "mock" / "data" / "policies"
         )
+    employee_policy_store = SQLiteEmployeePolicyStore()
     return RuntimeContainer(
         settings=settings,
         employee_repo=employee_repo,
         leave_repo=leave_repo,
         attendance_repo=attendance_repo,
         policy_retriever=policy_retriever,
+        employee_policy_store=employee_policy_store,
         llm=llm,
         auditor=auditor,
         policy_document_source=policy_document_source,

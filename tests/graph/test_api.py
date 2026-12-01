@@ -158,6 +158,24 @@ def test_external_service_failures_return_safe_diagnostics() -> None:
     }
 
 
+def test_zoho_unauthorized_diagnostic_mentions_scopes() -> None:
+    container = build_container()
+    client = TestClient(create_app(container))
+
+    class FailingGraph:
+        def get_state(self, _config: dict[str, object]) -> object:
+            return type("Snapshot", (), {"values": {}, "tasks": ()})()
+
+        def invoke(self, *_args: object, **_kwargs: object) -> object:
+            raise IntegrationError("Zoho returned HTTP 401", status_code=401)
+
+    client.app.state.graph = FailingGraph()
+    response = client.post("/chat", json={"thread_id": "unauthorized", "message": "hello"})
+
+    assert response.status_code == 401
+    assert "required Zoho People API scopes" in response.json()["detail"]
+
+
 def test_gemini_failures_return_provider_specific_diagnostics() -> None:
     container = build_container()
     client = TestClient(create_app(container))
@@ -224,6 +242,42 @@ def test_demo_hr_read_apis() -> None:
     attendance = client.get("/attendance")
     assert attendance.status_code == 200
     assert attendance.json()["present_days"] == 21
+
+
+def test_policy_file_inventory_returns_supported_metadata() -> None:
+    client = TestClient(create_app(build_container()))
+
+    response = client.get("/policies/documents")
+
+    assert response.status_code == 200
+    documents = response.json()
+    assert {document["name"] for document in documents} == {"conduct.txt", "leave.md"}
+    assert all(document["supported"] is True for document in documents)
+    assert all(document["importable"] is True for document in documents)
+
+
+def test_confirmed_policy_sync_reports_files_imported() -> None:
+    client = TestClient(create_app(build_container()))
+
+    response = client.post("/policies/sync", json={"confirmed": True})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "synchronized": 2,
+        "documents": ["conduct.txt", "leave.md"],
+    }
+
+
+def test_confirmed_policy_sync_imports_only_selected_files() -> None:
+    client = TestClient(create_app(build_container()))
+
+    response = client.post(
+        "/policies/sync",
+        json={"confirmed": True, "document_ids": ["leave.md"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"synchronized": 1, "documents": ["leave.md"]}
 
 
 def test_employee_can_submit_confirmed_leave_from_the_web_api() -> None:

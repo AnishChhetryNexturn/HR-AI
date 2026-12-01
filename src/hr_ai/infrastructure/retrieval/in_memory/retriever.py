@@ -1,7 +1,7 @@
-import string
 from pathlib import Path
 
 from hr_ai.domain.entities.policy import PolicyChunk
+from hr_ai.domain.services.policy_search import rank_policy_chunks
 
 
 class InMemoryPolicyRetriever:
@@ -31,15 +31,7 @@ class InMemoryPolicyRetriever:
         return chunks
 
     def retrieve(self, query: str, limit: int) -> list[PolicyChunk]:
-        punctuation = str.maketrans("", "", string.punctuation)
-        terms = set(query.lower().translate(punctuation).split())
-        ranked: list[PolicyChunk] = []
-        for chunk in self._chunks:
-            words = set(chunk.text.lower().translate(punctuation).split())
-            score = len(terms & words) / max(len(terms), 1)
-            if score > 0:
-                ranked.append(chunk.model_copy(update={"score": score}))
-        return sorted(ranked, key=lambda item: item.score, reverse=True)[:limit]
+        return rank_policy_chunks(self._chunks, query, limit)
 
     def refresh(self, chunks: list[PolicyChunk]) -> None:
         """Replace the process-local corpus after a document sync."""

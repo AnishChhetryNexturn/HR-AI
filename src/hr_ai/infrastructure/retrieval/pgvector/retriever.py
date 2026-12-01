@@ -12,6 +12,7 @@ class PgVectorPolicyRetriever:
         WITH vector_results AS (
             SELECT chunk_id, row_number() OVER (ORDER BY embedding <=> %(embedding)s) AS rank
             FROM policy_chunks
+            WHERE %(use_vector_search)s
             ORDER BY embedding <=> %(embedding)s
             LIMIT %(limit)s
         ),
@@ -29,7 +30,7 @@ class PgVectorPolicyRetriever:
             LIMIT %(limit)s
         ),
         fused AS (
-            SELECT chunk_id, sum(1.0 / (60 + rank)) AS score
+            SELECT chunk_id, sum(1.0 / (%(rrf_k)s + rank)) AS score
             FROM (
                 SELECT chunk_id, rank FROM vector_results
                 UNION ALL
@@ -44,9 +45,13 @@ class PgVectorPolicyRetriever:
         self,
         database_url: str,
         embedding_provider: EmbeddingProvider,
+        rrf_k: int = 60,
+        use_vector_search: bool = True,
     ) -> None:
         self.database_url = database_url
         self.embedding_provider = embedding_provider
+        self.rrf_k = rrf_k
+        self.use_vector_search = use_vector_search
 
     def retrieve(self, query: str, limit: int) -> list[PolicyChunk]:
         embeddings = self.embedding_provider.embed([query])
@@ -57,7 +62,13 @@ class PgVectorPolicyRetriever:
             with connection.cursor() as cursor:
                 cursor.execute(
                     self.HYBRID_QUERY,
-                    {"embedding": embeddings[0], "query": query, "limit": limit},
+                    {
+                        "embedding": embeddings[0],
+                        "query": query,
+                        "limit": limit,
+                        "rrf_k": self.rrf_k,
+                        "use_vector_search": self.use_vector_search,
+                    },
                 )
                 fused = cursor.fetchall()
                 if not fused:
@@ -68,7 +79,11 @@ class PgVectorPolicyRetriever:
                     (identifiers,),
                 )
                 rows = cursor.fetchall()
-            score_by_id = {str(row[0]): float(row[1]) for row in fused}
+            source_count = 2 if self.use_vector_search else 1
+            score_by_id = {
+                str(row[0]): self.normalize_score(float(row[1]), self.rrf_k, source_count)
+                for row in fused
+            }
             by_id = {str(row[0]): (str(row[1]), str(row[2])) for row in rows}
         return [
             PolicyChunk(
@@ -108,6 +123,12 @@ class PgVectorPolicyRetriever:
                 )
 
     upsert_policy_chunk = upsert
+
+    @staticmethod
+    def normalize_score(raw_score: float, rrf_k: int, source_count: int) -> float:
+        """Scale reciprocal-rank fusion scores to the policy gate's 0..1 range."""
+        maximum_score = source_count / (rrf_k + 1)
+        return min(raw_score / maximum_score, 1.0)
 
     @staticmethod
     def reciprocal_rank_fusion(
