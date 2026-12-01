@@ -154,7 +154,8 @@ class ZohoPeopleClient:
                 f"Zoho People rejected the API request for {method} {path}",
                 provider_code=error_code,
                 status_code=(
-                    403 if error_code in {"7037", "7038", "7039", "7040", "SECURITY_ERROR"}
+                    403
+                    if error_code in {"7037", "7038", "7039", "7040", "SECURITY_ERROR"}
                     else None
                 ),
             )

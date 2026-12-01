@@ -126,8 +126,11 @@ def test_zoho_address_update_sends_and_verifies_address_components(
     data = _employee_response()
     record = data["response"]["result"][0]["zoho-record-1"][0]
     components = {
-        "ADDRESS1": "12 Oak Lane", "CITY": "Ara", "COUNTRY": "India",
-        "STATE": "Bihar", "PINCODE": "802301",
+        "ADDRESS1": "12 Oak Lane",
+        "CITY": "Ara",
+        "COUNTRY": "India",
+        "STATE": "Bihar",
+        "PINCODE": "802301",
     }
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -199,10 +202,17 @@ def test_zoho_profile_read_back_resolves_display_label_using_form_metadata() -> 
             assert json.loads(payload["inputData"][0]) == {"Mobile": "2025550155"}
             return httpx.Response(200, json={"response": {"status": 0}})
         if paths[-1] == "components":
-            return httpx.Response(200, json={"response": {"result": [
-                {"labelname": "Mobile", "displayname": "Personal Mobile Number"},
-                {"labelname": "Work_phone", "displayname": "Work Phone Number"},
-            ]}})
+            return httpx.Response(
+                200,
+                json={
+                    "response": {
+                        "result": [
+                            {"labelname": "Mobile", "displayname": "Personal Mobile Number"},
+                            {"labelname": "Work_phone", "displayname": "Work Phone Number"},
+                        ]
+                    }
+                },
+            )
         data = _employee_response()
         record = data["response"]["result"][0]["zoho-record-1"][0]
         record.pop("Mobile")

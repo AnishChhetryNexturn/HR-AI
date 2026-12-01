@@ -21,7 +21,8 @@ def build_graph(_services: RuntimeServices) -> Any:
                 for key, label in PROFILE_FIELD_LABELS.items()
             },
             "emergency_contact": (
-                "Emergency contact", employee.attributes.get("emergency_contact")
+                "Emergency contact",
+                employee.attributes.get("emergency_contact"),
             ),
         }
         field = state.get("structured_operation", {}).get("field")

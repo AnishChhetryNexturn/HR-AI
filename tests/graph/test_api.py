@@ -615,9 +615,7 @@ def test_profile_update_guides_field_choice_and_collects_phone_number() -> None:
     with TestClient(create_app(container)) as client:
         thread = {"thread_id": "profile-field-follow-up"}
         reply = client.post("/chat", json={**thread, "message": "Update my job title"}).json()
-        for label in (
-            "**personal mobile number**", "**permanent address**", "**nickname**"
-        ):
+        for label in ("**personal mobile number**", "**permanent address**", "**nickname**"):
             assert label in reply["response"]
         assert "**emergency contact**" not in reply["response"]
         assert "depends on your profile and permissions" in reply["response"]

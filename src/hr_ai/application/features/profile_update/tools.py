@@ -33,9 +33,7 @@ def valid_profile_phone(value: str, *, mobile: bool) -> bool:
         return False
     digits = re.sub(r"[^0-9]", "", value)
     minimum = 10 if mobile else 7
-    return minimum <= len(digits) <= 15 and not (
-        value.startswith("+") and digits.startswith("0")
-    )
+    return minimum <= len(digits) <= 15 and not (value.startswith("+") and digits.startswith("0"))
 
 
 def valid_profile_email(value: str) -> bool:
@@ -81,9 +79,7 @@ def editable_profile_fields(services: RuntimeServices) -> dict[str, str]:
             for field, constraints in fields.items()
             if isinstance(mappings, dict) and mappings.get(field)
         }
-    return {
-        field: PROFILE_FIELD_LABELS.get(field, field.replace("_", " ")) for field in fields
-    }
+    return {field: PROFILE_FIELD_LABELS.get(field, field.replace("_", " ")) for field in fields}
 
 
 def match_profile_field(text: str, labels: dict[str, str]) -> str | None:
