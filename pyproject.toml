@@ -9,16 +9,17 @@ description = "A loosely coupled, plugin-based conversational HR assistant."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "dependency-injector==4.48.1",
     "fastapi==0.115.12",
     "httpx==0.28.1",
     "langchain-core==0.3.51",
     "langgraph==0.3.31",
+    "langgraph-checkpoint-postgres==2.0.21",
     "pgvector==0.4.0",
     "psycopg[binary]==3.3.6",
     "pydantic==2.11.3",
     "pydantic-settings==2.8.1",
     "python-dotenv==1.1.0",
+    "pypdf==5.4.0",
     "pyyaml==6.0.2",
     "uvicorn[standard]==0.34.0",
 ]
@@ -70,6 +71,3 @@ show_error_codes = true
 module = ["pgvector.*", "psycopg.*"]
 ignore_missing_imports = true
 
-[[tool.mypy.overrides]]
-module = ["numpy.*"]
-ignore_errors = true

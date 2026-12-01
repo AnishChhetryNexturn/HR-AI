@@ -17,6 +17,7 @@ from hr_ai.application.features.attendance_regularization.details import (
     matches_expected_reply,
 )
 from hr_ai.application.features.leave_request.tools import (
+    looks_like_leave_follow_up,
     parse_expected_leave_reply,
 )
 from hr_ai.application.features.profile_update.tools import (
@@ -340,7 +341,7 @@ def route_intent(
     if "leave_request" in allowed_intents:
         if state.get("pending_action") == "leave_cancel":
             return {"intent": "leave_request"}
-        if state.get("pending_action") == "leave_request" and _looks_like_leave_follow_up(
+        if state.get("pending_action") == "leave_request" and looks_like_leave_follow_up(
             state["message"], services
         ):
             return {"intent": "leave_request"}
@@ -381,29 +382,6 @@ def route_intent(
             state.get("pending_regularization", {}) if resolved_intent == pending else {}
         ),
     }
-
-
-def _looks_like_leave_follow_up(message: str, services: RuntimeServices) -> bool:
-    if re.search(
-        r"\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|"
-        r"today|tomorrow|morning|afternoon|first half|second half|"
-        r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
-        r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|"
-        r"dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?|"
-        r"\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|"
-        r"apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|"
-        r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?))\b",
-        message,
-        re.IGNORECASE,
-    ):
-        return True
-    mappings = services.settings.zoho.get("leave_type_names", {})
-    terms = [category.replace("_", " ") for category in services.leave_rules.leave_categories]
-    if isinstance(mappings, dict):
-        terms.extend(value for value in mappings.values() if isinstance(value, str))
-    normalized_message = _normalize(message)
-    has_type = any(term and _normalize(term) in normalized_message for term in terms)
-    return has_type and len(message.split()) <= 5
 
 
 def _looks_like_leave_cancel_follow_up(message: str) -> bool:

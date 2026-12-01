@@ -229,13 +229,20 @@ def test_zoho_profile_update_fails_when_saved_value_cannot_be_verified() -> None
 
 
 def test_zoho_attendance_summary_returns_zero_when_no_days_are_scheduled() -> None:
-    client, http_client = _client(httpx.MockTransport(
-        lambda _request: httpx.Response(200, json={"attendanceDetails": {
-            "2026-12-01": {"Status": "Earned Leave"},
-            "2026-12-02": {"Status": ""},
-            "2026-12-05": {"Status": "Weekend"},
-        }})
-    ))
+    client, http_client = _client(
+        httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                json={
+                    "attendanceDetails": {
+                        "2026-12-01": {"Status": "Earned Leave"},
+                        "2026-12-02": {"Status": ""},
+                        "2026-12-05": {"Status": "Weekend"},
+                    }
+                },
+            )
+        )
+    )
     with http_client:
         repository = ZohoAttendanceRepository(
             client, {"Present"}, {"Absent"}, {"Present", "Absent"}

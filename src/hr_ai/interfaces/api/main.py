@@ -14,6 +14,7 @@ from hr_ai.interfaces.api.routes_auth import router as auth_router
 from hr_ai.interfaces.api.routes_chat import router as chat_router
 from hr_ai.interfaces.api.routes_health import router as health_router
 from hr_ai.interfaces.api.routes_hr import router as hr_router
+from hr_ai.interfaces.api.routes_policies import router as policies_router
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,7 @@ def create_app(container: RuntimeContainer | None = None) -> FastAPI:
     app.include_router(chat_router)
     app.include_router(auth_router)
     app.include_router(hr_router)
+    app.include_router(policies_router)
     app.include_router(health_router)
     app.mount(
         "/",

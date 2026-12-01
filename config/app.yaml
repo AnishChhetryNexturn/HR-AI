@@ -7,7 +7,6 @@ adapters:
   policy_retriever: in_memory
   llm_provider: fake
   auditor: memory
-  org_graph: mock
   auth: mock
   checkpointer: memory
 auth:
@@ -75,9 +74,26 @@ zoho:
     scheduled_statuses:
       - Present
       - Absent
+  policy_documents:
+    path: ${HR_AI_ZOHO_POLICY_DOCUMENTS_PATH:-/api/files}
+    folder: ${HR_AI_ZOHO_POLICY_DOCUMENTS_FOLDER:-Company Policies}
+    allowed_extensions:
+      - .md
+      - .txt
+      - .pdf
+    fields:
+      documents: documents
+      document_id: document_id
+      name: name
+      updated_at: updated_at
+      download_path: download_path
 retrieval:
   minimum_score: 0.2
   result_limit: 4
+embeddings:
+  provider: fake
+  model: ${HR_AI_EMBEDDING_MODEL:-embedding-001}
+  dimension: ${HR_AI_EMBEDDING_DIMENSION:-256}
 features:
   welcome: true
   leave_eligibility: true
@@ -90,6 +106,7 @@ features:
   profile_lookup: true
   profile_update: true
   policy_qa: true
+  policy_documents: true
   out_of_scope: true
 logging:
   level: INFO
@@ -98,4 +115,5 @@ logging:
     - \b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b
     - \b(?:\+?\d[\d ()-]{7,}\d)\b
 database:
+  mode: memory
   url: ${HR_AI_DATABASE_URL:-postgresql://hr_ai:hr_ai@localhost:5432/hr_ai}

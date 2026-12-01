@@ -40,3 +40,7 @@ class InMemoryPolicyRetriever:
             if score > 0:
                 ranked.append(chunk.model_copy(update={"score": score}))
         return sorted(ranked, key=lambda item: item.score, reverse=True)[:limit]
+
+    def refresh(self, chunks: list[PolicyChunk]) -> None:
+        """Replace the process-local corpus after a document sync."""
+        self._chunks = list(chunks)

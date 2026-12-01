@@ -102,6 +102,33 @@ class ZohoPeopleClient:
             raise RuntimeError("Zoho People API returned an invalid response")
         return result
 
+    def download(
+        self,
+        employee_id: str,
+        path: str,
+        params: dict[str, str] | None = None,
+    ) -> bytes:
+        """Download a read-only file using the same signed-in employee token."""
+        token = self.token_provider.get_access_token(employee_id)
+        try:
+            response = self._client.get(
+                f"{self._people_url}{path}",
+                params=params,
+                headers={"Authorization": f"Zoho-oauthtoken {token}"},
+            )
+            response.raise_for_status()
+            return response.content
+        except httpx.HTTPStatusError as exc:
+            raise IntegrationError(
+                f"Zoho People file download returned HTTP {exc.response.status_code}",
+                provider_code=self._provider_error_code(exc.response),
+                status_code=exc.response.status_code,
+            ) from exc
+        except httpx.RequestError as exc:
+            raise IntegrationError(
+                f"Zoho People file download failed ({type(exc).__name__})"
+            ) from exc
+
     def _request(
         self,
         method: str,

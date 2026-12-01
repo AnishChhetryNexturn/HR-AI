@@ -1,7 +1,11 @@
-.PHONY: install lint typecheck imports test run up down ingest
+.PHONY: install format lint typecheck imports test run up down ingest
 
 install:
 	python -m pip install -e ".[dev]"
+
+format:
+	ruff check --fix src tests scripts
+	ruff format src tests scripts
 
 lint:
 	ruff check src tests scripts
