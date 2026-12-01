@@ -75,9 +75,11 @@ def build_graph(services: RuntimeServices) -> Any:
             options = ", ".join(f"**{label}**" for label in labels.values())
             denied = not listing and (
                 bool(field)
-                or bool(request and request["field"].casefold().strip(".?!") not in {
-                    "profile", "profile details", "contact details", "personal details"
-                })
+                or bool(
+                    request
+                    and request["field"].casefold().strip(".?!")
+                    not in {"profile", "profile details", "contact details", "personal details"}
+                )
             )
             guidance = (
                 f"I can help update these profile fields in chat: {options}. {note}"
@@ -136,11 +138,13 @@ def build_graph(services: RuntimeServices) -> Any:
                     f"That value is invalid or too long. Enter your new **{labels[field]}**."
                 ),
             }
-        confirmation = interrupt({
-            "kind": "profile_update_confirmation",
-            "changes": validated,
-            "labels": {field: labels[field]},
-        })
+        confirmation = interrupt(
+            {
+                "kind": "profile_update_confirmation",
+                "changes": validated,
+                "labels": {field: labels[field]},
+            }
+        )
         approved = confirmation is True or (
             isinstance(confirmation, dict) and confirmation.get("approved") is True
         )
@@ -153,7 +157,10 @@ def build_graph(services: RuntimeServices) -> Any:
             code = getattr(exc, "provider_code", None)
             logger.warning(
                 "Profile update failed (field=%s, error=%s, status=%s, provider_code=%s)",
-                field, type(exc).__name__, status, code,
+                field,
+                type(exc).__name__,
+                status,
+                code,
             )
             if status == 403 or code in {"7037", "7039", "7040", "7031", "SECURITY_ERROR"}:
                 response = (

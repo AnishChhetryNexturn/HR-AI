@@ -40,9 +40,15 @@ class ZohoEmployeeRepository:
         attributes = {
             attribute: value
             for attribute, field_name in fields.items()
-            if attribute in {
-                "phone", "address", "emergency_contact", "nickname",
-                "work_phone", "present_address", "personal_email",
+            if attribute
+            in {
+                "phone",
+                "address",
+                "emergency_contact",
+                "nickname",
+                "work_phone",
+                "present_address",
+                "personal_email",
             }
             and (value := self._profile_value(attribute, record.get(field_name)))
         }
@@ -95,9 +101,7 @@ class ZohoEmployeeRepository:
             field: self._employee_fields.get(field, self._profile_update_fields[field])
             for field in changes
         }
-        verified_record = self._resolve_read_back_labels(
-            employee_id, verified_record, read_labels
-        )
+        verified_record = self._resolve_read_back_labels(employee_id, verified_record, read_labels)
         mismatches = [
             field
             for field, value in changes.items()
@@ -121,8 +125,7 @@ class ZohoEmployeeRepository:
             if field in self._profile_update_fields
         }
         read_labels = {
-            field: self._employee_fields.get(field, label)
-            for field, label in write_labels.items()
+            field: self._employee_fields.get(field, label) for field, label in write_labels.items()
         }
         resolved = self._resolve_read_back_labels(employee_id, record, read_labels)
         return {
