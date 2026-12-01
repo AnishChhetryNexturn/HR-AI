@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     models: dict[str, dict[str, str]] = Field(default_factory=dict)
     llm: dict[str, str] = Field(default_factory=dict)
     gemini: dict[str, str] = Field(default_factory=dict, repr=False)
+    embeddings: dict[str, Any] = Field(default_factory=dict)
     zoho: dict[str, Any] = Field(default_factory=dict, repr=False)
     retrieval: dict[str, float | int] = Field(default_factory=dict)
     features: dict[str, bool] = Field(default_factory=dict)
@@ -97,6 +98,8 @@ class Settings(BaseSettings):
             resolved["environment"] = env["HR_AI_ENV"]
         if "HR_AI_DATABASE_URL" in env:
             resolved.setdefault("database", {})["url"] = env["HR_AI_DATABASE_URL"]
+        if "HR_AI_DATABASE_MODE" in env:
+            resolved.setdefault("database", {})["mode"] = env["HR_AI_DATABASE_MODE"]
         if "HR_AI_LOG_LEVEL" in env:
             resolved.setdefault("logging", {})["level"] = env["HR_AI_LOG_LEVEL"]
         if "HR_AI_AUTH_MODE" in env:

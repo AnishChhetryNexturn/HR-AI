@@ -3,5 +3,11 @@ editable_fields:
     max_length: 32
   address:
     max_length: 240
-  emergency_contact:
+  nickname:
     max_length: 120
+  work_phone:
+    max_length: 32
+  present_address:
+    max_length: 240
+  personal_email:
+    max_length: 254

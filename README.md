@@ -228,6 +228,8 @@ compensatory leave.
 | Command | Purpose |
 | --- | --- |
 | `make install` | Install pinned runtime and development dependencies |
+| `make format` | Apply Ruff lint fixes and formatting across source, tests, and scripts |
+| `pre-commit install` | Install the commit hook that auto-fixes staged Python files |
 | `make lint` | Run Ruff lint and formatting checks |
 | `make typecheck` | Run mypy |
 | `make imports` | Verify import-layer contracts |
@@ -235,6 +237,13 @@ compensatory leave.
 | `make run` | Start the local FastAPI server |
 | `make up` / `make down` | Start/stop API and pgvector PostgreSQL with Compose |
 | `make ingest` | Validate policy documents for local retrieval |
+
+After `make install`, run `pre-commit install` once in every clone. Before
+committing, the hook applies Ruff lint fixes and formatting to staged Python
+files and stages those fixes with the commit. If a change bypasses the hook or
+was created before the hook was installed, run `make format` and then `make
+lint`. CI deliberately checks formatting rather than silently rewriting files,
+so run `make lint` locally before pushing.
 
 ## Running tests
 
@@ -249,7 +258,6 @@ $env:HR_AI_LLM_PROVIDER = "fake"
 $env:HR_AI_ADAPTERS__EMPLOYEE_REPO = "mock"
 $env:HR_AI_ADAPTERS__LEAVE_REPO = "mock"
 $env:HR_AI_ADAPTERS__ATTENDANCE_REPO = "mock"
-$env:HR_AI_ADAPTERS__PAYROLL_REPO = "mock"
 $env:HR_AI_ADAPTERS__POLICY_RETRIEVER = "in_memory"
 $env:HR_AI_ADAPTERS__AUDITOR = "memory"
 $env:HR_AI_ADAPTERS__ORG_GRAPH = "mock"
@@ -342,13 +350,36 @@ automatically, mounts enabled graphs by manifest intent, and does not require
 editing the core graph. Bind employee identity from `GraphState`, never from a
 tool argument, and add feature unit, graph, and evaluation tests.
 
-## Deferred integrations
+## Database modes
 
-Zoho People profile, leave, and attendance adapters use the signed-in employee's
-OAuth token. Confirm Zoho API response fields, access scopes, and leave-type
-mappings against the organization's account before a demo. Zoho Payroll and
-the PostgreSQL auditor/checkpointer/retriever integrations are not available
-in the current demo. Policy QA runs as a dedicated subgraph: retrieve,
-relevance gate, constrained generation, verifier, exact source-citation check,
-then answer or refusal. Low-confidence retrieval refuses before answer
-generation or verifier calls.
+The default `database.mode: memory` uses the in-memory retriever, memory auditor,
+and MemorySaver checkpointer. It requires no Postgres or network services.
+
+For local Docker Postgres:
+
+```powershell
+docker compose up -d postgres
+$env:HR_AI_DATABASE_MODE = "postgres"
+$env:HR_AI_DATABASE_URL = "postgresql://hr_ai:hr_ai@localhost:5432/hr_ai"
+py -3.12 scripts/init_db.py
+py -3.12 scripts/ingest_policies.py
+```
+
+For hosted Postgres, set `HR_AI_DATABASE_URL` to a pgvector-enabled Postgres 16
+connection string. Non-local URLs are configured with `sslmode=require`; the app
+does not disable certificate checks. Run the init and ingest scripts once before
+starting the API.
+
+The PostgreSQL auditor, pgvector hybrid retriever, and LangGraph Postgres
+checkpointer are used only when `database.mode=postgres`. Memory mode remains
+offline and clears conversation history on process restart.
+
+## Policy document sync
+
+Policy documents can be listed through `GET /policies/documents`. Syncing them
+requires `POST /policies/sync` with explicit `{"confirmed": true}` and an
+authenticated employee. The mock adapter reads fixture files under
+`src/hr_ai/infrastructure/hrms/mock/data/policies/`. Zoho mode uses the
+configured Zoho People Files API path and the signed-in employee token. Syncing
+always pauses for confirmation in chat and only writes policy chunks or records
+an audit event after approval.

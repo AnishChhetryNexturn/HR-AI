@@ -2,7 +2,9 @@
 
 ## Stack
 Python 3.11+, LangGraph, LangChain-core (models/tools only), FastAPI, Pydantic v2,
-pydantic-settings, PostgreSQL 16 + pgvector, dependency-injector, pytest, ruff, mypy, import-linter.
+pydantic-settings, PostgreSQL 16 + pgvector, pytest, ruff, mypy, import-linter.
+Postgres adapters (pgvector retriever, PostgreSQL auditor/checkpointer) are opt-in
+through `database.mode=postgres`; memory mode is the offline default.
 
 ## Architecture rules (non-negotiable)
 1. Hexagonal architecture: domain -> application -> infrastructure. Dependencies point inward only.

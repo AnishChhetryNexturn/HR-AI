@@ -6,6 +6,7 @@ from typing import Any
 from hr_ai.application.attendance import current_attendance_time
 from hr_ai.application.chat_text import (
     mentions_optional_holiday,
+    requests_regularization_cancellation,
     starts_new_regularization,
     wants_fresh_chat,
     without_acknowledgment,
@@ -15,7 +16,10 @@ from hr_ai.application.features.attendance_regularization.details import (
     is_follow_up,
     matches_expected_reply,
 )
-from hr_ai.application.features.leave_request.tools import parse_expected_leave_reply
+from hr_ai.application.features.leave_request.tools import (
+    looks_like_leave_follow_up,
+    parse_expected_leave_reply,
+)
 from hr_ai.application.features.profile_update.tools import (
     PROFILE_UPDATE,
     asks_about_editable_profile_fields,
@@ -30,6 +34,7 @@ from hr_ai.application.request_history import (
 )
 from hr_ai.application.runtime import RuntimeServices
 from hr_ai.application.structured_chat import OPERATIONS, interpret_request
+from hr_ai.domain.services.profile_address import ADDRESS_FIELDS
 
 
 def route_intent(
@@ -110,14 +115,31 @@ def route_intent(
             return {"intent": "profile_update", **cleared_draft}
         if pending == "profile_update" and (
             match_profile_field(message, editable_profile_fields(services))
+            or (
+                state.get("awaiting_detail") in ADDRESS_FIELDS
+                and re.match(r"^address line 1\s*:", message.strip(), re.IGNORECASE)
+            )
             or normalized in {"cancel", "never mind"}
             or re.match(r"^(?:to|as|is)\s+", message, re.IGNORECASE)
             or (
-                state.get("awaiting_detail") == "phone"
+                state.get("awaiting_detail") in {"phone", "work_phone"}
                 and re.fullmatch(r"[+\d(). -]+", message.strip())
+            )
+            or (
+                state.get("awaiting_detail") == "personal_email"
+                and re.fullmatch(r"\S+@\S+", message.strip())
             )
         ):
             return {"intent": "profile_update"}
+    if requests_regularization_cancellation(message):
+        return {
+            **cleared_draft,
+            "intent": "out_of_scope",
+            "response": (
+                "Cancelling a submitted regularization request isn't supported through this "
+                "assistant. Open the request in Zoho People to check your cancellation options."
+            ),
+        }
     typed_id = bare_request_id(message)
     if (
         "request_status" in allowed_intents
@@ -319,7 +341,7 @@ def route_intent(
     if "leave_request" in allowed_intents:
         if state.get("pending_action") == "leave_cancel":
             return {"intent": "leave_request"}
-        if state.get("pending_action") == "leave_request" and _looks_like_leave_follow_up(
+        if state.get("pending_action") == "leave_request" and looks_like_leave_follow_up(
             state["message"], services
         ):
             return {"intent": "leave_request"}
@@ -360,29 +382,6 @@ def route_intent(
             state.get("pending_regularization", {}) if resolved_intent == pending else {}
         ),
     }
-
-
-def _looks_like_leave_follow_up(message: str, services: RuntimeServices) -> bool:
-    if re.search(
-        r"\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|"
-        r"today|tomorrow|morning|afternoon|first half|second half|"
-        r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
-        r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|"
-        r"dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?|"
-        r"\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|"
-        r"apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|"
-        r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?))\b",
-        message,
-        re.IGNORECASE,
-    ):
-        return True
-    mappings = services.settings.zoho.get("leave_type_names", {})
-    terms = [category.replace("_", " ") for category in services.leave_rules.leave_categories]
-    if isinstance(mappings, dict):
-        terms.extend(value for value in mappings.values() if isinstance(value, str))
-    normalized_message = _normalize(message)
-    has_type = any(term and _normalize(term) in normalized_message for term in terms)
-    return has_type and len(message.split()) <= 5
 
 
 def _looks_like_leave_cancel_follow_up(message: str) -> bool:

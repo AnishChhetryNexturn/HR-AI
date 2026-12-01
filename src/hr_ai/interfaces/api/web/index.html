@@ -264,7 +264,7 @@
       </main>
     </div>
     <script>
-      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, dailyEntries: [], authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
+      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, attendanceError: null, dailyEntries: [], dailyEntriesError: null, authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
         days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -713,11 +713,18 @@
         const record = state.attendance || {};
         const ratio = record.scheduled_days ? Math.round((record.present_days / record.scheduled_days) * 100) : 0;
         const punches = state.dailyEntries.map((entry) => `<div class="request-row"><div><div class="request-type">${safe(entry.attendance_date)}</div><div class="request-dates">Check in: ${safe(entry.check_in ? new Date(entry.check_in).toLocaleTimeString() : "—")} · Check out: ${safe(entry.check_out ? new Date(entry.check_out).toLocaleTimeString() : "—")}</div></div><span class="status-tag">${entry.check_in && !entry.check_out ? "On shift" : "Recorded"}</span></div>`).join("") || '<div class="empty">No punches recorded today.</div>';
+        const dailyError = state.dailyEntriesError
+          ? `<p class="empty" role="status">Today's punches couldn't be loaded. ${safe(state.dailyEntriesError)}</p>`
+          : "";
+        const summaryError = state.attendanceError
+          ? `<p class="empty" role="status">Attendance summary couldn't be loaded. ${safe(state.attendanceError)}</p>`
+          : "";
         return `${pageHeading("Time & attendance", "Attendance", "Review today's recorded punches and your attendance summary.")}
           <article class="card">${cardHead("Today's attendance")}
-            <div class="request-list" style="margin-top:16px">${punches}</div>
+            <div class="request-list" style="margin-top:16px">${dailyError || punches}</div>
           </article>
           <article class="card recent-card">${cardHead("Attendance summary", record.period_start && record.period_end ? `${safe(record.period_start)} to ${safe(record.period_end)}` : "Current month", '<span class="pill">Summary</span>')}
+            ${summaryError}
             <div class="grid metric-grid"><div class="metric"><div class="metric-label">Scheduled days</div><div class="metric-value">${safe(record.scheduled_days ?? "—")}</div></div><div class="metric"><div class="metric-label">Present days</div><div class="metric-value">${safe(record.present_days ?? "—")}</div></div><div class="metric"><div class="metric-label">Unpaid days</div><div class="metric-value">${safe(record.unpaid_days ?? "—")}</div></div></div>
             <div style="margin-top:22px"><div class="leave-row-head"><span>Attendance rate</span><span>${record.scheduled_days ? `${ratio}%` : "—"}</span></div><div class="progress" style="height:9px"><span style="width:${ratio}%"></span></div></div>
           </article>`;
@@ -751,8 +758,16 @@
         const balanceError = state.balanceError
           ? `<article class="card" role="alert"><p class="subhead">Leave balances couldn't be loaded: ${safe(state.balanceError)}</p><button class="assistant-link" data-retry-balances>Retry leave balances</button></article>`
           : "";
-        content.innerHTML = `${balanceError}${(renderers[state.page] || renderOverview)()}`;
+        const attendanceErrors = [
+          state.attendanceError && `Attendance summary: ${state.attendanceError}`,
+          state.dailyEntriesError && `Today's attendance: ${state.dailyEntriesError}`
+        ].filter(Boolean);
+        const attendanceError = attendanceErrors.length
+          ? `<article class="card" role="alert"><p class="subhead">Some attendance data couldn't be loaded: ${safe(attendanceErrors.join("; "))}</p><button class="assistant-link" data-retry-attendance>Retry attendance</button></article>`
+          : "";
+        content.innerHTML = `${balanceError}${attendanceError}${(renderers[state.page] || renderOverview)()}`;
         content.querySelector("[data-retry-balances]")?.addEventListener("click", retryBalances);
+        content.querySelector("[data-retry-attendance]")?.addEventListener("click", retryAttendance);
         if (state.page === "assistant") {
           const log = document.getElementById("chat-log");
           if (state.regularizationChatBox) log.append(state.regularizationChatBox);
@@ -847,6 +862,24 @@
         document.getElementById("top-role").textContent = profile.job_title;
         document.getElementById("logout").hidden = !state.authRequired;
       }
+      function loadOptionalData(path, fallback) {
+        return api(path).then(
+          (data) => ({ data, error: null }),
+          (error) => ({ data: fallback, error: error.message })
+        );
+      }
+      async function loadAttendance() {
+        const [summary, dailyEntries] = await Promise.all([
+          loadOptionalData("/attendance", null),
+          loadOptionalData("/attendance/today", [])
+        ]);
+        Object.assign(state, {
+          attendance: summary.data,
+          attendanceError: summary.error,
+          dailyEntries: dailyEntries.data,
+          dailyEntriesError: dailyEntries.error
+        });
+      }
       async function loadWorkspace() {
         try {
           const auth = await api("/auth/status");
@@ -860,10 +893,12 @@
             (balances) => ({ balances, error: null }),
             (error) => ({ balances: null, error: error.message })
           );
-          const [profile, balanceResult, requests, attendance, dailyEntries] = await Promise.all([
-            api("/me"), balancesPromise, api("/leave/requests"), api("/attendance"), api("/attendance/today")
+          const attendancePromise = loadAttendance();
+          const [profile, balanceResult, requests] = await Promise.all([
+            api("/me"), balancesPromise, api("/leave/requests")
           ]);
-          Object.assign(state, { profile, requests, attendance, dailyEntries });
+          await attendancePromise;
+          Object.assign(state, { profile, requests });
           state.balances = balanceResult.balances || [];
           state.balanceError = balanceResult.error;
           updateHeader();
@@ -887,6 +922,15 @@
           renderPage();
           showNotice(error.message, true);
         }
+      }
+      async function retryAttendance(event) {
+        const button = event.currentTarget;
+        button.disabled = true;
+        await loadAttendance();
+        renderPage();
+        const errors = [state.attendanceError, state.dailyEntriesError].filter(Boolean);
+        if (errors.length) showNotice(errors.join("; "), true);
+        else showNotice("Attendance refreshed.");
       }
       function appendMessage(role, text, citations = []) {
         chatHistory.push({ role, text, citations });
@@ -941,7 +985,7 @@
         let resumePayload = { approved: true };
         if (interrupt.kind === "profile_update_confirmation") {
           const changes = interrupt.changes && typeof interrupt.changes === "object"
-            ? Object.entries(interrupt.changes).map(([key, value]) => `${key.replaceAll("_", " ")}: ${value}`).join("\n")
+            ? Object.entries(interrupt.changes).map(([key, value]) => `${(interrupt.labels?.[key] || key.replaceAll("_", " "))}: ${value}`).join("\n")
             : "Review the proposed change.";
           message.textContent = `Please confirm this profile update:\n${changes}`;
           approvalText = "Confirm update";
@@ -996,7 +1040,9 @@ Reason: ${reason}`;
           if (isRegularization) state.regularizationChatBox = null;
           appendMessage("assistant", result.response || (payload.approved ? "Update confirmed." : "Update cancelled."));
           if (isRegularization) return;
-          showNotice(payload.approved ? "Confirmed action completed." : "No changes made.");
+          if (interrupt.kind !== "profile_update_confirmation") {
+            showNotice(payload.approved ? "Confirmed action completed." : "No changes made.");
+          }
           if (interrupt.kind === "leave_request_confirmation") {
             await refreshHrData();
           } else {
@@ -1027,10 +1073,12 @@ Reason: ${reason}`;
         catch (error) { showNotice(error.message, true); }
       }
       async function refreshHrData() {
-        const [profile, balances, requests, attendance, dailyEntries] = await Promise.all([
-          api("/me"), api("/leave/balances"), api("/leave/requests"), api("/attendance"), api("/attendance/today")
+        const attendancePromise = loadAttendance();
+        const [profile, balances, requests] = await Promise.all([
+          api("/me"), api("/leave/balances"), api("/leave/requests")
         ]);
-        Object.assign(state, { profile, balances, requests, attendance, dailyEntries });
+        await attendancePromise;
+        Object.assign(state, { profile, balances, requests });
         updateHeader();
         renderPage();
       }

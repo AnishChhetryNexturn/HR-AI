@@ -11,7 +11,7 @@ from hr_ai.domain.ports.employee_repo import EmployeeRepository
 from hr_ai.domain.ports.leave_repo import LeaveRepository
 from hr_ai.domain.ports.llm_provider import LLMProvider
 from hr_ai.domain.ports.oauth_login import OAuthLogin
-from hr_ai.domain.ports.org_graph import OrganizationGraph
+from hr_ai.domain.ports.policy_document_source import PolicyDocumentSource
 from hr_ai.domain.ports.policy_retriever import PolicyRetriever
 
 
@@ -68,6 +68,17 @@ class PolicyRetrieverContract:
             assert chunks[0].source and chunks[0].text
 
 
+class PolicyDocumentSourceContract:
+    """Assertions every policy document source adapter must satisfy."""
+
+    @staticmethod
+    def verify(source: PolicyDocumentSource) -> None:
+        documents = source.list_documents("E1001")
+        assert isinstance(documents, list)
+        for document in documents:
+            assert document.document_id
+
+
 class LLMProviderContract:
     """Assertions every language-model adapter must satisfy."""
 
@@ -101,11 +112,3 @@ class OAuthLoginContract:
         session_id = oauth_login.complete_login("contract-code", state)
         assert session_id
         oauth_login.logout(session_id)
-
-
-class OrganizationGraphContract:
-    """Assertions every organizational graph adapter must satisfy."""
-
-    @staticmethod
-    def verify(graph: OrganizationGraph) -> None:
-        assert graph.get_manager_id("E1001") == "E1002"

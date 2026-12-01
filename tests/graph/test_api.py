@@ -14,6 +14,35 @@ from hr_ai.infrastructure.llm.fake_llm import FakeLLM
 from hr_ai.interfaces.api.main import create_app
 
 
+def test_profile_write_failure_clears_confirmation_for_every_editable_field() -> None:
+    container = build_container()
+    repository = Mock(wraps=container.employee_repo)
+    with TestClient(create_app(replace(container, employee_repo=repository))) as client:
+        for field, value in (
+            ("phone", "+1-202-555-0199"),
+            ("address", "12 Cedar Lane"),
+            ("work phone number", "+1-202-555-0188"),
+        ):
+            thread = {"thread_id": f"denied-{field}"}
+            repository.update_profile.side_effect = IntegrationError(
+                "Zoho rejected the write", status_code=403, provider_code="7039"
+            )
+            reply = client.post(
+                "/chat", json={**thread, "message": f"Update my {field} to {value}"}
+            ).json()
+            assert reply["interrupts"][0]["kind"] == "profile_update_confirmation"
+            result = client.post("/chat", json={**thread, "resume_payload": {"approved": True}})
+            assert result.status_code == 200
+            assert "doesn't have permission" in result.json()["response"]
+            assert not result.json()["interrupts"]
+            follow_up = client.post("/chat", json={**thread, "message": "Apply my leave"}).json()
+            assert follow_up["intent"] == "leave_request"
+            assert "leave type" in follow_up["response"]
+            stale = client.post("/chat", json={**thread, "resume_payload": {"approved": True}})
+            assert stale.status_code == 409
+    assert repository.update_profile.call_count == 3
+
+
 def test_chat_endpoint_and_interrupt_resume() -> None:
     container = build_container()
     client = TestClient(create_app(container))
@@ -43,7 +72,7 @@ def test_chat_endpoint_and_interrupt_resume() -> None:
 
     response = client.post(
         "/chat",
-        json={"thread_id": "api-profile-test", "message": "update phone to +1-555-0155"},
+        json={"thread_id": "api-profile-test", "message": "update phone to +1-202-555-0155"},
     )
     assert response.status_code == 200
     result = response.json()
@@ -56,7 +85,7 @@ def test_chat_endpoint_and_interrupt_resume() -> None:
     )
     assert resumed.status_code == 200
     assert "Profile updated" in resumed.json()["response"]
-    assert container.employee_repo.get_employee("E1001").attributes["phone"] == "+1-555-0155"
+    assert container.employee_repo.get_employee("E1001").attributes["phone"] == "+1-202-555-0155"
 
 
 def test_chat_refuses_to_resume_another_employees_thread() -> None:
@@ -585,21 +614,91 @@ def test_profile_update_guides_field_choice_and_collects_phone_number() -> None:
     container = build_container()
     with TestClient(create_app(container)) as client:
         thread = {"thread_id": "profile-field-follow-up"}
-        reply = client.post("/chat", json={**thread, "message": "Update my nickname"}).json()
-        for label in ("**phone number**", "**address**", "**emergency contact**"):
+        reply = client.post("/chat", json={**thread, "message": "Update my job title"}).json()
+        for label in ("**personal mobile number**", "**permanent address**", "**nickname**"):
             assert label in reply["response"]
+        assert "**emergency contact**" not in reply["response"]
         assert "depends on your profile and permissions" in reply["response"]
         assert not reply["interrupts"]
 
         for message in ("phone number", "update my phone number"):
             reply = client.post("/chat", json={**thread, "message": message}).json()
-            assert reply["response"] == "What is your new **phone number**?"
+            assert reply["response"] == "What is your new **personal mobile number**?"
             assert not reply["interrupts"]
 
         original = container.employee_repo.get_employee("E1001").attributes["phone"]
-        reply = client.post("/chat", json={**thread, "message": "+1-555-0199"}).json()
-        assert reply["interrupts"][0]["changes"] == {"phone": "+1-555-0199"}
+        reply = client.post("/chat", json={**thread, "message": "+1-202-555-0199"}).json()
+        assert reply["interrupts"][0]["changes"] == {"phone": "+1-202-555-0199"}
         assert container.employee_repo.get_employee("E1001").attributes["phone"] == original
+
+
+def test_profile_contact_format_is_validated_before_confirmation() -> None:
+    with TestClient(create_app(build_container())) as client:
+        for field, bad_values, good_value in (
+            (
+                "personal mobile number",
+                ["1", "+01234567890", "1234567890123456"],
+                "+91 98765 43210",
+            ),
+            ("work phone number", ["123", "(202 555-0123", "202--555-0123"], "(202) 555-0123"),
+            (
+                "personal email address",
+                ["a..b@example.test", "a@-example.test", "a@x.123"],
+                "a+b@example.test",
+            ),
+        ):
+            thread = {"thread_id": f"format-{field}"}
+            for value in bad_values:
+                result = client.post(
+                    "/chat", json={**thread, "message": f"Update my {field} to {value}"}
+                ).json()
+                assert "Enter a valid" in result["response"]
+                assert not result["interrupts"]
+            result = client.post("/chat", json={**thread, "message": good_value}).json()
+            assert result["interrupts"][0]["kind"] == "profile_update_confirmation"
+
+
+def test_verified_zoho_profile_fields_can_be_previewed() -> None:
+    container = build_container()
+    container.settings.adapters["employee_repo"] = "zoho_people"
+    with TestClient(create_app(container)) as client:
+        denied = client.post(
+            "/chat",
+            json={"thread_id": "removed-field", "message": "Update my emergency contact to Sam"},
+        ).json()
+        assert "don't have permission" in denied["response"]
+        assert not denied["interrupts"]
+        for field in ("present address", "permanent address"):
+            reply = client.post(
+                "/chat",
+                json={"thread_id": f"address-{field}", "message": f"Update my {field} to Ara"},
+            ).json()
+            assert "Address line 1" in reply["response"]
+            assert not reply["interrupts"]
+            address = (
+                "Address line 1: 12 Oak Lane; City: Ara; Country: India; "
+                "State or province: Bihar; Postal code: 802301"
+            )
+            reply = client.post(
+                "/chat", json={"thread_id": f"address-{field}", "message": address}
+            ).json()
+            assert reply["interrupts"][0]["kind"] == "profile_update_confirmation"
+        for field, key, label, value in (
+            ("Nick name", "nickname", "Nick_Name", "Sam"),
+            ("Work Phone Number", "work_phone", "Work_phone", "+1-202-555-0100"),
+            ("Personal Mobile Number", "phone", "Mobile", "+1-202-555-0101"),
+            ("Personal email ID", "personal_email", "Other_Email", "name@example.test"),
+        ):
+            assert container.settings.zoho["profile_update_fields"][key] == label
+            assert container.settings.zoho["employee_fields"][key] == label
+            thread = {"thread_id": f"update-{key}"}
+            reply = client.post(
+                "/chat", json={**thread, "message": f"Update my {field} to {value}"}
+            ).json()
+            assert reply["interrupts"][0]["changes"] == {key: value}
+            result = client.post("/chat", json={**thread, "resume_payload": {"approved": True}})
+            assert "Profile updated" in result.json()["response"]
+            assert container.employee_repo.get_employee("E1001").attributes[key] == value
 
 
 def test_profile_update_answers_with_only_zoho_mapped_editable_fields() -> None:
@@ -620,8 +719,8 @@ def test_profile_update_answers_with_only_zoho_mapped_editable_fields() -> None:
             reply = client.post("/chat", json={**thread, "message": message}).json()
             assert reply["intent"] == "profile_update"
             assert ("don't have permission" in reply["response"]) is denied
-            assert "**phone number**" in reply["response"]
-            assert "**address**" not in reply["response"]
+            assert "**personal mobile number**" in reply["response"]
+            assert "**permanent address**" not in reply["response"]
             assert employee.email not in reply["response"]
             assert not reply["interrupts"]
     assert not model.calls
@@ -693,7 +792,7 @@ def test_greeting_keeps_hr_request_and_confirmation_flow() -> None:
             assert result["response"].startswith("Hi! **Your leave balances:**")
         thread = {"thread_id": "greeting-confirmation"}
         result = client.post(
-            "/chat", json={**thread, "message": "Hello! Update my phone to +1-555-0155"}
+            "/chat", json={**thread, "message": "Hello! Update my phone to +1-202-555-0155"}
         ).json()
         assert result["response"] == "Hello!"
         assert result["interrupts"][0]["kind"] == "profile_update_confirmation"
@@ -760,6 +859,21 @@ def test_chat_answers_capability_question_before_collecting_leave_details() -> N
         assert result["response"].startswith("Yes, I can help you apply for leave.")
         assert "Which leave type and date(s)" in result["response"]
         assert not result["interrupts"]
+
+
+def test_chat_explains_regularization_cancellation_is_unavailable() -> None:
+    with TestClient(create_app(build_container())) as client:
+        for message in (
+            "Cancel my regularisation request",
+            "cancle my regularization requests",
+            "How does regularization cancellation work?",
+            "How do I withdraw my regularization request?",
+        ):
+            result = client.post(
+                "/chat", json={"thread_id": "unsupported-regularization", "message": message}
+            ).json()
+            assert "isn't supported through this assistant" in result["response"]
+            assert not result["interrupts"]
 
 
 def test_chat_regularization_history_reads_requests_without_opening_application() -> None:

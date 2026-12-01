@@ -1,3 +1,7 @@
+import json
+
+import psycopg
+
 from hr_ai.domain.entities.audit import AuditEvent
 
 
@@ -8,5 +12,19 @@ class PostgresAuditor:
         self.database_url = database_url
 
     def record(self, event: AuditEvent) -> None:
-        # TODO(phase-2): Persist the event using the configured database connection.
-        raise NotImplementedError("PostgreSQL audit persistence is not initialized")
+        with psycopg.connect(self.database_url) as connection, connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO audit_events
+                    (event_id, employee_id, action, details, created_at)
+                VALUES (%s, %s, %s, %s::jsonb, %s)
+                ON CONFLICT (event_id) DO NOTHING
+                """,
+                (
+                    event.event_id,
+                    event.employee_id,
+                    event.action,
+                    json.dumps(event.details),
+                    event.created_at,
+                ),
+            )

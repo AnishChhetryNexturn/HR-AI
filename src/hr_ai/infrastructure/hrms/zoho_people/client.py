@@ -4,7 +4,7 @@ from typing import Protocol
 
 import httpx
 
-from hr_ai.domain.errors import IntegrationError
+from hr_ai.domain.errors import IntegrationError, RequestRejectedError
 
 
 class ZohoTokenProvider(Protocol):
@@ -102,6 +102,33 @@ class ZohoPeopleClient:
             raise RuntimeError("Zoho People API returned an invalid response")
         return result
 
+    def download(
+        self,
+        employee_id: str,
+        path: str,
+        params: dict[str, str] | None = None,
+    ) -> bytes:
+        """Download a read-only file using the same signed-in employee token."""
+        token = self.token_provider.get_access_token(employee_id)
+        try:
+            response = self._client.get(
+                f"{self._people_url}{path}",
+                params=params,
+                headers={"Authorization": f"Zoho-oauthtoken {token}"},
+            )
+            response.raise_for_status()
+            return response.content
+        except httpx.HTTPStatusError as exc:
+            raise IntegrationError(
+                f"Zoho People file download returned HTTP {exc.response.status_code}",
+                provider_code=self._provider_error_code(exc.response),
+                status_code=exc.response.status_code,
+            ) from exc
+        except httpx.RequestError as exc:
+            raise IntegrationError(
+                f"Zoho People file download failed ({type(exc).__name__})"
+            ) from exc
+
     def _request(
         self,
         method: str,
@@ -149,7 +176,16 @@ class ZohoPeopleClient:
         if status not in (None, 0, "0", "success"):
             if allow_api_error_status:
                 return result
-            raise RuntimeError("Zoho People rejected the API request")
+            error_code = self._provider_error_code(response)
+            raise RequestRejectedError(
+                f"Zoho People rejected the API request for {method} {path}",
+                provider_code=error_code,
+                status_code=(
+                    403
+                    if error_code in {"7037", "7038", "7039", "7040", "SECURITY_ERROR"}
+                    else None
+                ),
+            )
         return result
 
     # @staticmethod
@@ -173,20 +209,32 @@ class ZohoPeopleClient:
         except ValueError:
             return None
         pending = [payload]
+        fallback_code = None
+        security_error = False
         while pending:
             value = pending.pop()
             if isinstance(value, dict):
                 for key, item in value.items():
-                    if key in {"code", "error_code"} and isinstance(item, str | int):
+                    if key.casefold() == "security_error" or (
+                        key.casefold() in {"message", "error", "description"}
+                        and isinstance(item, str)
+                        and item.strip().casefold().startswith("permission denied")
+                    ):
+                        security_error = True
+                    if key in {"code", "errorcode", "error_code"} and isinstance(item, str | int):
                         code = str(item)
                         safe_code = code.replace("_", "").replace("-", "")
                         if code.isascii() and len(code) <= 40 and safe_code.isalnum():
-                            return code
+                            if code in {"7031", "7037", "7038", "7039", "7040"}:
+                                return code
+                            fallback_code = fallback_code or code
                     if isinstance(item, dict | list):
                         pending.append(item)
             elif isinstance(value, list):
                 pending.extend(value)
-        return None
+        if security_error and (response.status_code != 403 or not fallback_code):
+            return "SECURITY_ERROR"
+        return fallback_code
 
     def close(self) -> None:
         """Close the HTTP client when this instance owns it."""
