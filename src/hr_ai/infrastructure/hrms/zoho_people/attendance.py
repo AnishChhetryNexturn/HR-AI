@@ -245,6 +245,7 @@ class ZohoAttendanceRepository:
     ) -> None:
         path = "/people/api/attendance/addRegularization"
         # Zoho documents Day, Week and Month for form discovery.
+        periods: tuple[str, ...]
         if start == end:
             periods = ("Day", "Month")
         elif window is not None and window.period == "Week":
@@ -253,6 +254,7 @@ class ZohoAttendanceRepository:
             periods = ("Month",)
         selected_dates = {item.worked_date for item in corrections}
         missing_dates = selected_dates.copy()
+        details_for_submission: dict[str, object] | None = None
         # Zoho can return a different date range when it does not recognize the input format.
         # Zoho's form example uses month-first numeric dates.
         formats = tuple(dict.fromkeys((self._regularization_date_format, "%Y-%m-%d", "%m-%d-%Y")))
@@ -279,6 +281,7 @@ class ZohoAttendanceRepository:
                     isinstance(form.get("response"), dict),
                 )
                 raise IntegrationError("Zoho did not return the regularization form.")
+            details_for_submission = details
             days = details.get("dayList")
             offered_dates = set()
             if isinstance(days, list):
@@ -291,9 +294,20 @@ class ZohoAttendanceRepository:
                             break
                         except ValueError:
                             continue
-            if selected_dates <= offered_dates:
+            detail_date_formats = tuple(
+                dict.fromkeys((date_format, "%Y-%m-%d", "%d-%b-%Y", "%m-%d-%Y"))
+            )
+            detail_dates = {
+                day
+                for day in selected_dates
+                if any(
+                    isinstance(details.get(day.strftime(fmt)), dict) for fmt in detail_date_formats
+                )
+            }
+            available_dates = offered_dates | detail_dates
+            if selected_dates <= available_dates:
                 break
-            missing_dates = selected_dates - offered_dates
+            missing_dates = selected_dates - available_dates
             logger.warning(
                 "Zoho regularization form date check (period=%s, start=%s, end=%s, "
                 "date_format=%s, day_list_type=%s, day_list_count=%s, parsed_count=%s, "
@@ -324,13 +338,21 @@ class ZohoAttendanceRepository:
             )
         else:
             dates = ", ".join(day.isoformat() for day in sorted(missing_dates))
-            raise ConflictError(
-                f"Zoho's API did not list {dates} as available for regularization. "
-                "Check for an existing request or open the date in Zoho People."
+            logger.warning(
+                "Zoho regularization availability lookup omitted requested dates; "
+                "attempting submission for Zoho-side validation (dates=%s)",
+                dates,
             )
-        if details.get("isAttachMentManadatory"):
+            date_format = self._regularization_date_format
+            params = {
+                "startDate": start.strftime(date_format),
+                "endDate": end.strftime(date_format),
+            }
+        if details_for_submission is None:
+            raise IntegrationError("Zoho did not return the regularization form.")
+        if details_for_submission.get("isAttachMentManadatory"):
             raise ValueError("Zoho requires an attachment. Submit this request in Zoho People.")
-        if details.get("isDescriptionMandatory") and any(
+        if details_for_submission.get("isDescriptionMandatory") and any(
             not item.description for item in corrections
         ):
             raise ValueError("Zoho requires a description for this request.")

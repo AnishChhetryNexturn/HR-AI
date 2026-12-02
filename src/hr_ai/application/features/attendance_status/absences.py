@@ -10,7 +10,8 @@ from hr_ai.domain.ports.attendance_repo import AttendanceAbsenceRepository
 
 _MONTH = re.compile(
     r"\b(?:in|for|during) (January|February|March|April|May|June|July|August|"
-    r"September|October|November|December)(?: (\d{4}))?\b", re.I,
+    r"September|October|November|December)(?: (\d{4}))?\b",
+    re.I,
 )
 
 
@@ -52,8 +53,18 @@ def lookup_absences(
             end = start.replace(day=monthrange(start.year, start.month)[1])
     elif month:
         months = [
-            "january", "february", "march", "april", "may", "june",
-            "july", "august", "september", "october", "november", "december",
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
         ]
         year = int(month[2]) if month[2] else today.year
         month_number = months.index(month[1].lower()) + 1
