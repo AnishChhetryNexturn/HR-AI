@@ -562,11 +562,20 @@ def test_zoho_leave_requests_preserve_unmodeled_durations() -> None:
 
 
 @pytest.mark.parametrize(
-    "custom_window, iso_fallback", [(False, False), (True, False), (False, True)]
+    "custom_window, iso_fallback, detail_row_fallback, api_omits_date",
+    [
+        (False, False, False, False),
+        (True, False, False, False),
+        (False, True, False, False),
+        (False, False, True, False),
+        (False, False, False, True),
+    ],
 )
 def test_regularization_submits_self_service_payload_and_verifies_request(
     custom_window: bool,
     iso_fallback: bool,
+    detail_row_fallback: bool,
+    api_omits_date: bool,
 ) -> None:
     correction = AttendanceCorrection(
         worked_date=date(2025, 1, 2),
@@ -604,6 +613,22 @@ def test_regularization_submits_self_service_payload_and_verifies_request(
         assert request.url.params.get_list("startDate") == request.url.params.get_list("endDate")
         submitted_date = "2025-01-02" if iso_fallback else "02-Jan-2025"
         if action == "getExistingRecords":
+            if api_omits_date:
+                return httpx.Response(
+                    200,
+                    json={"status": 0, "result": {"dayList": ["02-Dec-2026"]}},
+                )
+            if detail_row_fallback:
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": 0,
+                        "result": {
+                            "dayList": ["01-Dec-2026"],
+                            "02-Jan-2025": {"date": "02-Jan-2025"},
+                        },
+                    },
+                )
             if iso_fallback and request.url.params.get_list("startDate") == ["02-Jan-2025"]:
                 return httpx.Response(
                     200, json={"status": 0, "result": {"dayList": ["01-Dec-2026"]}}
@@ -636,7 +661,8 @@ def test_regularization_submits_self_service_payload_and_verifies_request(
         assert result.request_id == "123"
         with pytest.raises(ConflictError, match="already needs review"):
             repository.submit_regularization("E1001", [correction])
-    lookups = ["getExistingRecords"] * (3 if iso_fallback else 1)
+    lookup_count = 6 if api_omits_date else 3 if iso_fallback else 1
+    lookups = ["getExistingRecords"] * lookup_count
     assert calls == ["records", *lookups, "addData", "records", "records"]
 
 

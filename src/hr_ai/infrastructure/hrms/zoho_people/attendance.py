@@ -291,9 +291,20 @@ class ZohoAttendanceRepository:
                             break
                         except ValueError:
                             continue
-            if selected_dates <= offered_dates:
+            detail_date_formats = tuple(
+                dict.fromkeys((date_format, "%Y-%m-%d", "%d-%b-%Y", "%m-%d-%Y"))
+            )
+            detail_dates = {
+                day
+                for day in selected_dates
+                if any(
+                    isinstance(details.get(day.strftime(fmt)), dict) for fmt in detail_date_formats
+                )
+            }
+            available_dates = offered_dates | detail_dates
+            if selected_dates <= available_dates:
                 break
-            missing_dates = selected_dates - offered_dates
+            missing_dates = selected_dates - available_dates
             logger.warning(
                 "Zoho regularization form date check (period=%s, start=%s, end=%s, "
                 "date_format=%s, day_list_type=%s, day_list_count=%s, parsed_count=%s, "
@@ -324,10 +335,16 @@ class ZohoAttendanceRepository:
             )
         else:
             dates = ", ".join(day.isoformat() for day in sorted(missing_dates))
-            raise ConflictError(
-                f"Zoho's API did not list {dates} as available for regularization. "
-                "Check for an existing request or open the date in Zoho People."
+            logger.warning(
+                "Zoho regularization availability lookup omitted requested dates; "
+                "attempting submission for Zoho-side validation (dates=%s)",
+                dates,
             )
+            date_format = self._regularization_date_format
+            params = {
+                "startDate": start.strftime(date_format),
+                "endDate": end.strftime(date_format),
+            }
         if details.get("isAttachMentManadatory"):
             raise ValueError("Zoho requires an attachment. Submit this request in Zoho People.")
         if details.get("isDescriptionMandatory") and any(
