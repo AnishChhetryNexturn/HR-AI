@@ -1,4 +1,4 @@
-.PHONY: install format lint typecheck imports test run up down ingest
+.PHONY: install format lint typecheck imports test run up down
 
 install:
 	python -m pip install -e ".[dev]"
@@ -28,6 +28,3 @@ up:
 
 down:
 	docker compose down
-
-ingest:
-	python scripts/ingest_policies.py

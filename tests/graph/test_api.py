@@ -43,8 +43,8 @@ def test_profile_write_failure_clears_confirmation_for_every_editable_field() ->
     assert repository.update_profile.call_count == 3
 
 
-def test_chat_endpoint_and_interrupt_resume() -> None:
-    container = build_container()
+def test_chat_endpoint_and_interrupt_resume(zoho_policy_catalog) -> None:
+    container = zoho_policy_catalog(build_container(), imported=True)
     client = TestClient(create_app(container))
     assert client.get("/health").json() == {"status": "ok"}
 
@@ -158,6 +158,24 @@ def test_external_service_failures_return_safe_diagnostics() -> None:
     }
 
 
+def test_zoho_unauthorized_diagnostic_mentions_scopes() -> None:
+    container = build_container()
+    client = TestClient(create_app(container))
+
+    class FailingGraph:
+        def get_state(self, _config: dict[str, object]) -> object:
+            return type("Snapshot", (), {"values": {}, "tasks": ()})()
+
+        def invoke(self, *_args: object, **_kwargs: object) -> object:
+            raise IntegrationError("Zoho returned HTTP 401", status_code=401)
+
+    client.app.state.graph = FailingGraph()
+    response = client.post("/chat", json={"thread_id": "unauthorized", "message": "hello"})
+
+    assert response.status_code == 401
+    assert "required Zoho People API scopes" in response.json()["detail"]
+
+
 def test_gemini_failures_return_provider_specific_diagnostics() -> None:
     container = build_container()
     client = TestClient(create_app(container))
@@ -224,6 +242,42 @@ def test_demo_hr_read_apis() -> None:
     attendance = client.get("/attendance")
     assert attendance.status_code == 200
     assert attendance.json()["present_days"] == 21
+
+
+def test_policy_file_inventory_returns_supported_metadata(zoho_policy_catalog) -> None:
+    client = TestClient(create_app(zoho_policy_catalog(build_container())))
+
+    response = client.get("/policies/documents")
+
+    assert response.status_code == 200
+    documents = response.json()
+    assert {document["name"] for document in documents} == {"ml_pl.md", "conduct.txt", "leave.md"}
+    assert all(document["supported"] is True for document in documents)
+    assert all(document["importable"] is True for document in documents)
+
+
+def test_confirmed_policy_sync_reports_files_imported(zoho_policy_catalog) -> None:
+    client = TestClient(create_app(zoho_policy_catalog(build_container())))
+
+    response = client.post("/policies/sync", json={"confirmed": True})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "synchronized": 3,
+        "documents": ["ml_pl.md", "conduct.txt", "leave.md"],
+    }
+
+
+def test_confirmed_policy_sync_imports_only_selected_files(zoho_policy_catalog) -> None:
+    client = TestClient(create_app(zoho_policy_catalog(build_container())))
+
+    response = client.post(
+        "/policies/sync",
+        json={"confirmed": True, "document_ids": ["leave"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"synchronized": 1, "documents": ["leave.md"]}
 
 
 def test_employee_can_submit_confirmed_leave_from_the_web_api() -> None:
@@ -859,6 +913,56 @@ def test_chat_answers_capability_question_before_collecting_leave_details() -> N
         assert result["response"].startswith("Yes, I can help you apply for leave.")
         assert "Which leave type and date(s)" in result["response"]
         assert not result["interrupts"]
+
+
+def test_chat_routes_absence_lookup_and_offers_only_absent_dates_for_regularization(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "hr_ai.application.features.attendance_status.graph.current_attendance_time",
+        lambda _services: datetime(2025, 2, 11),
+    )
+    repository = Mock()
+    missing = [date(2025, 1, 6), date(2025, 1, 9)]
+    repository.get_absent_dates = Mock(return_value=missing)
+    repository.submit_regularization = Mock()
+    container = replace(build_container(), attendance_repo=repository)
+    container.settings.adapters["llm_provider"] = "gemini"
+    model = FakeLLM(
+        {
+            "router": (
+                '{"operation":"attendance.absences","start_date":"2025-01-06","end_date":"2025-01-12"}'
+            )
+        }
+    )
+    container.llm = model
+    with TestClient(create_app(container)) as client:
+        thread = {"thread_id": "absence-to-regularization"}
+        for message, start, end in (
+            ("How many days was I absent last week?", date(2025, 2, 3), date(2025, 2, 9)),
+            ("How many days was I absent last month?", date(2025, 1, 1), date(2025, 1, 31)),
+            ("How many days was I absent in January 2025?", date(2025, 1, 1), date(2025, 1, 31)),
+            (
+                "How many days do I need to raise regularization for this month?",
+                date(2025, 2, 1),
+                date(2025, 2, 11),
+            ),
+        ):
+            result = client.post("/chat", json={**thread, "message": message}).json()
+            assert result["intent"] == "attendance_status"
+            repository.get_absent_dates.assert_called_with("E1001", start, end)
+        result = client.post(
+            "/chat",
+            json={**thread, "message": "How many days was I absent from 2025-01-06 to 2025-01-12?"},
+        ).json()
+        assert result["intent"] == "attendance_status"
+        assert "marked **2**" in result["response"]
+        assert "2025-01-06, 2025-01-09" in result["response"]
+        assert len(model.calls) == 5
+        result = client.post("/chat", json={**thread, "message": "Apply for regularization"}).json()
+        assert result["interrupts"][0]["absent_dates"] == ["2025-01-06", "2025-01-09"]
+    repository.get_absent_dates.assert_called_with("E1001", date(2025, 1, 6), date(2025, 1, 12))
+    repository.submit_regularization.assert_not_called()
 
 
 def test_chat_explains_regularization_cancellation_is_unavailable() -> None:

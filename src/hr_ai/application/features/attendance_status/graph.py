@@ -2,6 +2,7 @@ import re
 from typing import Any
 
 from hr_ai.application.attendance import current_attendance_time
+from hr_ai.application.features.attendance_status.absences import asks_for_absences, lookup_absences
 from hr_ai.application.graph.state import GraphState
 from hr_ai.application.registry import build_feature_subgraph
 from hr_ai.application.runtime import RuntimeServices
@@ -9,9 +10,13 @@ from hr_ai.domain.errors import NotFoundError
 
 
 def build_graph(services: RuntimeServices) -> Any:
-    def execute(state: GraphState) -> dict[str, str]:
+    def execute(state: GraphState) -> dict[str, Any]:
         now = current_attendance_time(services)
         day = now.date()
+        if state.get("structured_operation", {}).get("operation") == "attendance.absences" or (
+            asks_for_absences(state["message"])
+        ):
+            return lookup_absences(state, services, day)
         try:
             entries = services.attendance_repo.get_entries(state["employee_id"], day, day)
         except NotFoundError:

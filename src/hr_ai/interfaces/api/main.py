@@ -64,7 +64,13 @@ def create_app(container: RuntimeContainer | None = None) -> FastAPI:
         if exc.status_code == 401:
             return JSONResponse(
                 status_code=401,
-                content={"detail": "Your Zoho authorization has expired. Please sign in again."},
+                content={
+                    "detail": (
+                        "Zoho rejected this authorization. Sign in again; if the issue persists, "
+                        "check that the required Zoho People API scopes and permissions "
+                        "were granted."
+                    )
+                },
             )
         return JSONResponse(
             status_code=502,

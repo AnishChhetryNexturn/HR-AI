@@ -1,13 +1,18 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from langgraph.types import Command
 
 from hr_ai.application.features.leave_request.tools import parse_leave_draft
+from hr_ai.application.features.policy_qa.graph import build_graph as build_policy_qa_graph
 from hr_ai.application.graph.main_graph import build_main_graph
 from hr_ai.container import build_container
 from hr_ai.domain.entities.policy import PolicyChunk
+from hr_ai.domain.entities.policy_document import PolicyDocument
 from hr_ai.infrastructure.llm.fake_llm import FakeLLM
+from hr_ai.infrastructure.persistence.sqlite_employee_policy_store import SQLiteEmployeePolicyStore
 from hr_ai.settings import Settings
 
 ROOT = Path(__file__).parents[2]
@@ -20,8 +25,8 @@ def make_container(script: dict[str, str] | None = None):
     return container
 
 
-def test_routes_policy_question_with_citation() -> None:
-    container = make_container()
+def test_routes_policy_question_with_citation(zoho_policy_catalog) -> None:
+    container = zoho_policy_catalog(make_container(), imported=True)
     graph = build_main_graph(container)
     result = graph.invoke(
         {"employee_id": "E1001", "message": "What is the medical leave policy?"},
@@ -72,9 +77,7 @@ def test_profile_update_requires_confirmation_before_write() -> None:
 
 def test_low_confidence_policy_refuses_without_answer_or_verifier_call() -> None:
     container = make_container()
-    container.policy_retriever.retrieve = lambda query, limit: [
-        PolicyChunk(chunk_id="weak", text="irrelevant", source="unrelated.md", score=0.01)
-    ]
+    container.policy_document_source = SimpleNamespace(list_documents=lambda _employee_id: [])
     graph = build_main_graph(container)
     result = graph.invoke(
         {"employee_id": "E1001", "message": "What is the medical leave policy?"},
@@ -84,9 +87,12 @@ def test_low_confidence_policy_refuses_without_answer_or_verifier_call() -> None
     assert [role for role, _ in container.llm.calls] == ["router"]
 
 
-def test_policy_answer_without_exact_citation_is_refused() -> None:
-    container = make_container(
-        {"answer": "The policy provides leave. See ml_pl.md.", "verifier": "supported"}
+def test_policy_answer_without_exact_citation_is_refused(zoho_policy_catalog) -> None:
+    container = zoho_policy_catalog(
+        make_container(
+            {"answer": "The policy provides leave. See ml_pl.md.", "verifier": "supported"}
+        ),
+        imported=True,
     )
     graph = build_main_graph(container)
     result = graph.invoke(
@@ -98,9 +104,12 @@ def test_policy_answer_without_exact_citation_is_refused() -> None:
     assert [role for role, _ in container.llm.calls] == ["router", "answer", "verifier"]
 
 
-def test_policy_answer_rejected_by_verifier_is_refused() -> None:
-    container = make_container(
-        {"answer": "The policy provides leave. [ml_pl.md]", "verifier": "unsupported"}
+def test_policy_answer_rejected_by_verifier_is_refused(zoho_policy_catalog) -> None:
+    container = zoho_policy_catalog(
+        make_container(
+            {"answer": "The policy provides leave. [ml_pl.md]", "verifier": "unsupported"}
+        ),
+        imported=True,
     )
     graph = build_main_graph(container)
     result = graph.invoke(
@@ -111,8 +120,8 @@ def test_policy_answer_rejected_by_verifier_is_refused() -> None:
     assert "supported HR topics" in result["response"]
 
 
-def test_policy_follow_up_uses_conversation_context() -> None:
-    container = make_container()
+def test_policy_follow_up_uses_conversation_context(zoho_policy_catalog) -> None:
+    container = zoho_policy_catalog(make_container(), imported=True)
     graph = build_main_graph(container)
     config = {"configurable": {"thread_id": "policy-follow-up-test"}}
     graph.invoke(
@@ -124,9 +133,207 @@ def test_policy_follow_up_uses_conversation_context() -> None:
     assert follow_up["citations"]
 
 
-def test_policy_answer_with_unrecognized_verdict_is_refused() -> None:
-    container = make_container(
-        {"answer": "The policy provides leave. [ml_pl.md]", "verifier": "probably"}
+def test_policy_retrieval_does_not_mix_long_history_into_direct_question(
+    zoho_policy_catalog,
+) -> None:
+    container = zoho_policy_catalog(make_container(), imported=True)
+    queries: list[str] = []
+    container.employee_policy_store.retrieve = lambda employee_id, query, limit, *, document_ids: (
+        queries.append(query)
+        or [
+            PolicyChunk(
+                chunk_id="certification",
+                text="Certification policy.",
+                source="cert.md",
+                score=0.9,
+            )
+        ]
+    )
+    graph = build_policy_qa_graph(container)
+    question = "What is the certification polocy?"
+
+    graph.invoke(
+        {
+            "message": question,
+            "employee_id": "E1001",
+            "conversation": [
+                {"role": "user", "content": "Please tell me about a different HR policy."},
+                {"role": "assistant", "content": "I can help with that."},
+            ],
+        },
+    )
+
+    assert queries == [question]
+
+
+def test_sync_files_chat_command_imports_only_selected_files(tmp_path: Path) -> None:
+    container = make_container()
+    container.employee_policy_store = SQLiteEmployeePolicyStore(tmp_path / "policy.sqlite3")
+    document = PolicyDocument(
+        document_id="certification",
+        name="Certification Policy.md",
+        source="zoho_people",
+        updated_at=datetime.now(UTC),
+    )
+    other = document.model_copy(update={"document_id": "travel", "name": "Travel Policy.md"})
+    container.policy_document_source = SimpleNamespace(
+        list_documents=lambda _employee_id: [document, other],
+        read_text=lambda _employee_id, _document_id: "Certification policy details.",
+    )
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "sync-files-command-test"}}
+
+    graph.invoke(
+        {"employee_id": "E1001", "message": "sync files"},
+        config,
+    )
+
+    snapshot = graph.get_state(config)
+    assert snapshot.values["intent"] == "policy_documents"
+    assert snapshot.tasks[0].interrupts[0].value == {
+        "kind": "policy_sync_confirmation",
+        "documents": ["Certification Policy.md", "Travel Policy.md"],
+        "files": [
+            {"id": "certification", "name": "Certification Policy.md"},
+            {"id": "travel", "name": "Travel Policy.md"},
+        ],
+    }
+    assert not container.employee_policy_store.imported_document_ids("E1001")
+    graph.invoke(Command(resume={"approved": True, "document_ids": ["certification"]}), config)
+    assert container.employee_policy_store.imported_document_ids("E1001") == {"certification"}
+    listed = graph.invoke({"employee_id": "E1001", "message": "list policy files"}, config)
+    assert "Certification Policy.md · Imported" in listed["response"]
+    assert "Travel Policy.md · Ready to import" in listed["response"]
+
+
+@pytest.mark.parametrize("message", ["list the files available", "list the policy files available"])
+def test_available_files_phrasing_routes_without_llm(tmp_path: Path, message: str) -> None:
+    container = make_container({"router": "out_of_scope"})
+    container.employee_policy_store = SQLiteEmployeePolicyStore(tmp_path / "policy.sqlite3")
+    container.policy_document_source = SimpleNamespace(list_documents=lambda _employee_id: [])
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": message},
+        {"configurable": {"thread_id": "available-files-test"}},
+    )
+    assert result["intent"] == "policy_documents"
+    assert result["response"] == "No policy documents are available to you."
+
+
+@pytest.mark.parametrize(
+    ("name", "supported", "expected"),
+    [
+        ("Certification Policy.pdf", True, "haven't been imported yet"),
+        ("Certification Policy.doc", False, "formats can't be imported"),
+        ("Travel Policy.pdf", True, "matching filename"),
+    ],
+)
+def test_missing_policy_answer_explains_file_availability(
+    tmp_path: Path, name: str, supported: bool, expected: str
+) -> None:
+    container = make_container()
+    container.employee_policy_store = SQLiteEmployeePolicyStore(tmp_path / "policy.sqlite3")
+    container.policy_document_source = SimpleNamespace(
+        list_documents=lambda _employee_id: [
+            PolicyDocument(
+                document_id="file",
+                name=name,
+                supported=supported,
+                source="zoho_people",
+                updated_at=datetime.now(UTC),
+            )
+        ],
+    )
+    result = build_policy_qa_graph(container).invoke(
+        {"employee_id": "E1001", "message": "What is our certification policy?"}
+    )
+    assert expected in result["response"]
+    assert result["citations"] == []
+
+
+@pytest.mark.parametrize("imported", [False, True])
+def test_named_policy_takes_precedence_over_previous_topic(tmp_path: Path, imported: bool) -> None:
+    container = make_container()
+    store = SQLiteEmployeePolicyStore(tmp_path / "policy.sqlite3")
+    container.employee_policy_store = store
+    documents = [
+        PolicyDocument(
+            document_id=topic,
+            name=f"NexTurn_{topic}_Policy_India.pdf",
+            source="zoho_people",
+            updated_at=datetime.now(UTC),
+        )
+        for topic in ("Certification", "Bereavement")
+    ]
+    container.policy_document_source = SimpleNamespace(
+        list_documents=lambda _employee_id: documents
+    )
+    store.replace_documents(
+        "E1001",
+        {
+            doc.document_id: [
+                PolicyChunk(
+                    chunk_id=doc.document_id,
+                    source=doc.name,
+                    text=f"This policy describes {doc.document_id} requirements.",
+                    score=0,
+                )
+            ]
+            for doc in (documents if imported else documents[:1])
+        },
+    )
+    result = build_policy_qa_graph(container).invoke(
+        {
+            "employee_id": "E1001",
+            "message": "tell me about Bereavement_Policy",
+            "conversation": [{"role": "user", "content": "What is the Certification policy?"}],
+        }
+    )
+    if imported:
+        assert result["citations"] == [documents[1].name]
+    else:
+        assert "haven't been imported yet" in result["response"]
+        assert documents[1].name in result["response"]
+        assert result["citations"] == []
+
+
+def test_general_leave_question_identifies_unimported_leave_policy(tmp_path: Path) -> None:
+    container = make_container({"router": "out_of_scope"})
+    store = SQLiteEmployeePolicyStore(tmp_path / "policy.sqlite3")
+    container.employee_policy_store = store
+    documents = [
+        PolicyDocument(
+            document_id=name, name=name, source="zoho_people", updated_at=datetime.now(UTC)
+        )
+        for name in ("NexTurn_Bereavement_Policy_India.pdf", "LEAVE POLICY-Final.pdf")
+    ]
+    container.policy_document_source = SimpleNamespace(list_documents=lambda _: documents)
+    store.replace_documents(
+        "E1001",
+        {
+            documents[0].document_id: [
+                PolicyChunk(
+                    chunk_id="bereavement",
+                    source=documents[0].name,
+                    text="Bereavement leave policies describe time off.",
+                    score=0,
+                )
+            ],
+        },
+    )
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": "tell me about leave policies"},
+        {"configurable": {"thread_id": "general-leave-policy"}},
+    )
+    assert result["intent"] == "policy_qa"
+    assert "LEAVE POLICY-Final.pdf" in result["response"]
+    assert "haven't been imported yet" in result["response"]
+    assert result["citations"] == []
+
+
+def test_policy_answer_with_unrecognized_verdict_is_refused(zoho_policy_catalog) -> None:
+    container = zoho_policy_catalog(
+        make_container({"answer": "The policy provides leave. [ml_pl.md]", "verifier": "probably"}),
+        imported=True,
     )
     graph = build_main_graph(container)
     result = graph.invoke(

@@ -111,6 +111,9 @@
       .data-table th { padding: 10px 8px; color: #8a948e; font-size: 9px; font-weight: 750; letter-spacing: .09em; text-align: left; text-transform: uppercase; }
       .data-table td { padding: 13px 8px; border-top: 1px solid #f0f2f0; font-size: 11px; }
       .data-table td:first-child { font-weight: 700; text-transform: capitalize; }
+      .policy-file-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+      .file-readiness { display: inline-block; padding: 5px 8px; border-radius: 20px; color: #196b50; background: #e6f3ed; font-size: 9px; font-weight: 700; white-space: nowrap; }
+      .file-readiness.unsupported { color: #876621; background: #f7edcf; }
       .metric-grid { grid-template-columns: repeat(3, 1fr); }
       .metric { padding: 20px; border-radius: 12px; background: #f6f8f6; }
       .metric-label { color: var(--muted); font-size: 10px; }
@@ -131,7 +134,11 @@
       .message.regularization-message { width: 100%; max-width: 100%; white-space: normal; }
       .regularization-message .regularization-dates { max-height: 360px; overflow: auto; }
       .message.user { align-self: flex-end; border-top-right-radius: 4px; color: white; background: var(--green); }
-      .message.assistant ul { margin: 0 0 10px; padding-inline-start: 20px; white-space: normal; }
+      .message-body p, .message-body ul, .message-body ol { margin: 0; }
+      .message-body > :not(:first-child) { margin-top: 8px; }
+      .message-body ul, .message-body ol { padding-inline-start: 20px; white-space: normal; }
+      .message-body h3 { font-size: 1.05em; line-height: 1.4; margin: 0; }
+      .message.assistant li::marker { color: var(--green); }
       .message.assistant li + li { margin-top: 4px; }
       .message.assistant strong { color: var(--ink); font-weight: 750; }
       .thinking-indicator { display: inline-flex; align-items: center; gap: 5px; min-height: 18px; }
@@ -145,7 +152,8 @@
       @media (prefers-reduced-motion: reduce) {
         .thinking-indicator span { animation: none; }
       }
-      .message-note { margin-top: 8px; color: #758179; font-size: 10px; }
+      .message-note { display: grid; gap: 3px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); color: #55625a; font-size: 11px; white-space: normal; }
+      .message-citation { margin-inline-start: 2px; color: var(--green-dark); font-size: .8em; font-weight: 700; }
       .chat-suggestions { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 18px 12px; }
       .suggestion { padding: 7px 10px; border: 1px solid var(--line); border-radius: 20px; color: #5f6b64; background: white; font-size: 10px; }
       .suggestion:hover { border-color: #b6d5c4; color: var(--green); }
@@ -170,6 +178,8 @@
       .form-field textarea { min-height: 78px; resize: vertical; }
       .confirmation-check { display: flex; align-items: flex-start; gap: 8px; margin-top: 13px; color: #647069; font-size: 10px; line-height: 1.5; }
       .confirmation-check input { margin-top: 1px; accent-color: var(--green); }
+      .policy-file-options { max-height: 220px; overflow: auto; }
+      .policy-file-options .confirmation-check { font-size: inherit; white-space: normal; }
       .leave-day-list { display: grid; gap: 8px; margin-top: 12px; }
       .leave-day-row { display: grid; grid-template-columns: minmax(110px, 1fr) repeat(2, minmax(130px, 1fr)) auto; align-items: end; gap: 9px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; }
       .leave-day-row .form-field { min-width: 0; }
@@ -247,6 +257,7 @@
           <button data-page="profile"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 20c.7-3.1 3.3-5 7-5s6.3 1.9 7 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>My Profile</button>
           <button data-page="leave"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5.5" width="17" height="15" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 3.5v4M16.5 3.5v4M3.5 10h17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Leave</button>
           <button data-page="attendance"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19.5h16M6.5 16V10m5.5 6V5m5.5 11v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Attendance</button>
+          <button data-page="policies"><svg viewBox="0 0 24 24" fill="none"><path d="M6 3.5h8l4 4v13H6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 3.5v5h5M9 13h6m-6 3h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Policy files</button>
           <button data-page="regularization" hidden><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 6h14v14H5zM8 4v4m8-4v4M5 10h14m-10 5 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Regularization</button>
         </nav>
         <div class="sidebar-bottom">
@@ -264,7 +275,7 @@
       </main>
     </div>
     <script>
-      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, attendanceError: null, dailyEntries: [], dailyEntriesError: null, authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
+      const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, attendanceError: null, dailyEntries: [], dailyEntriesError: null, policyDocuments: [], selectedPolicyDocumentIds: [], policyDocumentsError: null, policyDocumentsLoading: false, policySyncing: false, policySyncError: null, policySyncResult: null, authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
         days: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -312,12 +323,51 @@
       function safe(value) {
         return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
       }
-      function formatAssistantMessage(value) {
-        const formatted = safe(value).replace(/\*\*([^*\r\n]+)\*\*/g, "<strong>$1</strong>");
-        return formatted.replace(/(?:^- [^\r\n]+(?:\r?\n|$))+/gm, (block) => {
-          const items = block.trimEnd().split(/\r?\n/).map((line) => `<li>${line.slice(2)}</li>`);
-          return `<ul>${items.join("")}</ul>`;
-        });
+      function formatAssistantMessage(value, citations = []) {
+        const sources = [...new Set(citations)];
+        const references = new Map(sources.map((source, index) => [safe(source), index + 1]));
+        const inline = (text) => safe(text)
+          .replace(/\[([^\]\r\n]+)\]/g, (match, source) => {
+            const number = references.get(source);
+            return number ? `<sup class="message-citation">[${number}]</sup>` : match;
+          })
+          .replace(/\*\*(\S(?:[^*]*?\S)?)\*\*|\*\*/g, (_, bold) =>
+            bold === undefined ? "" : "<strong>" + bold + "</strong>");
+        const blocks = [];
+        let list = null;
+        for (const raw of String(value ?? "").split(/\r\n?|\n/)) {
+          const line = raw.trim();
+          if (!line) {
+            list = null;
+            continue;
+          }
+          const heading = /^#{1,6}\s+(.+)$/.exec(line);
+          const item = /^([-*+]|[1-9]\d*[.)])\s+(.+)$/.exec(line);
+          if (heading) {
+            list = null;
+            blocks.push("<h3>" + inline(heading[1]) + "</h3>");
+          } else if (item) {
+            const tag = /^\d/.test(item[1]) ? "ol" : "ul";
+            if (list?.tag !== tag) {
+              list = { tag, items: [] };
+              blocks.push(list);
+            }
+            list.items.push(item[2]);
+          } else if (list) {
+            list.items[list.items.length - 1] += " " + line;
+          } else {
+            blocks.push("<p>" + inline(line) + "</p>");
+          }
+        }
+        const content = blocks.map((block) => {
+          if (typeof block === "string") return block;
+          const items = block.items.map((item) => "<li>" + inline(item) + "</li>").join("");
+          return "<" + block.tag + ">" + items + "</" + block.tag + ">";
+        }).join("");
+        const body = '<div class="message-body">' + content + "</div>";
+        if (!sources.length) return body;
+        const labels = sources.map((source, index) => `<span>[${index + 1}] ${safe(source)}</span>`);
+        return body + `<div class="message-note"><strong>Sources</strong>${labels.join("")}</div>`;
       }
       function initials(name) { return (name || "HR").split(/\s+/).slice(0, 2).map((part) => part[0] || "").join("").toUpperCase(); }
       function showNotice(message, error = false) {
@@ -332,6 +382,7 @@
         state.page = page;
         document.querySelectorAll(".nav button").forEach((button) => button.classList.toggle("active", button.dataset.page === page));
         renderPage();
+        if (page === "policies") loadPolicyDocuments();
       }
       function pageHeading(kicker, title, description, extra = "") {
         return `<div class="page-heading"><div><div class="eyebrow">${kicker}</div><h1>${title}</h1><p class="subhead">${description}</p></div>${extra}</div>`;
@@ -559,7 +610,7 @@
         const isoDate = (date) => date.toISOString().slice(0, 10);
         return { period, start_date: isoDate(start), end_date: isoDate(end) };
       }
-      function bindRegularization(form, submitInChat = null) {
+      function bindRegularization(form, submitInChat = null, absentDates = []) {
         const previewButton = form.querySelector('[type="submit"]');
         const confirmButton = form.querySelector("[data-confirm-correction]");
         const status = form.querySelector("[data-correction-status]");
@@ -608,7 +659,7 @@
           const rows = [];
           while (day <= last) {
             const iso = day.toISOString().slice(0, 10);
-            rows.push(`<fieldset class="regularization-day" data-date="${iso}"><legend>${safe(label.format(day))}</legend>${regularizationFields(false)}</fieldset>`);
+            if (!absentDates.length || absentDates.includes(iso)) rows.push(`<fieldset class="regularization-day" data-date="${iso}"><legend>${safe(label.format(day))}</legend>${regularizationFields(false)}</fieldset>`);
             day.setUTCDate(day.getUTCDate() + 1);
           }
           dates.innerHTML = `<p class="card-subtitle">Choose a reason for each date you want to correct.</p>${rows.join("")}`;
@@ -729,6 +780,112 @@
             <div style="margin-top:22px"><div class="leave-row-head"><span>Attendance rate</span><span>${record.scheduled_days ? `${ratio}%` : "—"}</span></div><div class="progress" style="height:9px"><span style="width:${ratio}%"></span></div></div>
           </article>`;
       }
+      function renderPolicyDocuments() {
+        const selectedIds = new Set(state.selectedPolicyDocumentIds);
+        const supportedCount = state.policyDocuments.filter((document) => document.importable).length;
+        const selectedCount = state.selectedPolicyDocumentIds.length;
+        const rows = state.policyDocuments.map((document) => {
+          const extension = document.name.match(/\.[^.]+$/)?.[0] || "No extension";
+          const checkbox = `<input type="checkbox" data-policy-file-id="${safe(document.document_id)}" aria-label="Select ${safe(document.name)}" ${selectedIds.has(document.document_id) ? "checked" : ""} ${document.importable ? "" : "disabled"}>`;
+          const readiness = document.importable
+            ? `<span class="file-readiness">${document.imported ? "Imported" : "Ready to import"}</span>`
+            : '<span class="file-readiness unsupported">Unsupported format</span>';
+          return `<tr><td>${checkbox}</td><td>${safe(document.name)}</td><td>${safe(extension)}</td><td>${readiness}</td><td>${safe(document.updated_at || "—")}</td></tr>`;
+        }).join("");
+        const error = state.policyDocumentsError
+          ? `<p class="subhead" role="alert">Zoho's file list couldn't be loaded: ${safe(state.policyDocumentsError)}</p>`
+          : "";
+        const loading = state.policyDocumentsLoading
+          ? '<p class="loading" role="status">Loading files from Zoho…</p>'
+          : "";
+        const syncResult = state.policySyncResult
+          ? `<p class="subhead" role="status">Last sync in this session: ${state.policySyncResult.synchronized} file(s) imported at ${safe(state.policySyncResult.time)}${state.policySyncResult.documents.length ? ` — ${state.policySyncResult.documents.map(safe).join(", ")}` : ""}.</p>`
+          : "";
+        const syncError = state.policySyncError
+          ? `<p class="subhead" role="alert">${safe(state.policySyncError)}</p>`
+          : "";
+        const emptyMessage = state.policyDocumentsLoading
+          ? "Loading files…"
+          : state.policyDocumentsError
+            ? "File list unavailable."
+            : "Zoho returned no organization files.";
+        const refreshLabel = state.policyDocumentsLoading ? "Refreshing…" : "Refresh list";
+        return `${pageHeading("Policy library", "Policy files", "All Zoho organization files are listed. Select the readable files you want to import for AI answers.")}
+          <article class="card">
+            ${cardHead("Zoho organization files", `${state.policyDocuments.length} file(s) found · ${supportedCount} supported · ${selectedCount} selected`)}
+            ${error}${loading}${syncError}${syncResult}
+            <div class="policy-file-actions">
+              <button class="logout-button" id="select-supported-files" type="button" ${state.policyDocumentsLoading || !supportedCount ? "disabled" : ""}>Select supported</button>
+              <button class="logout-button" id="clear-policy-selection" type="button" ${state.policyDocumentsLoading || !selectedCount ? "disabled" : ""}>Clear selection</button>
+              <button class="logout-button" id="refresh-policy-files" type="button" ${state.policyDocumentsLoading ? "disabled" : ""}>${refreshLabel}</button>
+            </div>
+            <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Select</th><th>File name</th><th>Type</th><th>Import status</th><th>Last updated</th></tr></thead><tbody>${rows || `<tr><td colspan="5">${emptyMessage}</td></tr>`}</tbody></table></div>
+            <button class="action-button" id="sync-policy-files" type="button" ${state.policySyncing || !selectedCount ? "disabled" : ""}>${state.policySyncing ? "Importing…" : `Sync selected (${selectedCount})`}</button>
+          </article>`;
+      }
+      async function loadPolicyDocuments() {
+        state.policyDocumentsLoading = true;
+        state.policyDocumentsError = null;
+        if (state.page === "policies") renderPage();
+        try {
+          state.policyDocuments = await api("/policies/documents");
+          const availableIds = new Set(
+            state.policyDocuments
+              .filter((document) => document.importable)
+              .map((document) => document.document_id)
+          );
+          state.selectedPolicyDocumentIds = state.selectedPolicyDocumentIds.filter(
+            (documentId) => availableIds.has(documentId)
+          );
+        } catch (error) {
+          state.policyDocumentsError = error.message;
+        } finally {
+          state.policyDocumentsLoading = false;
+          if (state.page === "policies") renderPage();
+        }
+      }
+      async function syncPolicyDocuments() {
+        const selectedDocuments = state.policyDocuments.filter((document) =>
+          state.selectedPolicyDocumentIds.includes(document.document_id)
+        );
+        if (!selectedDocuments.length) return;
+        const names = selectedDocuments.map((document) => document.name).join(", ");
+        if (!window.confirm(`Import ${selectedDocuments.length} selected file(s)?\n\n${names}`)) return;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 90000);
+        state.policySyncing = true;
+        state.policySyncError = null;
+        renderPage();
+        try {
+          const result = await api("/policies/sync", {
+            method: "POST",
+            body: JSON.stringify({
+              confirmed: true,
+              document_ids: selectedDocuments.map((document) => document.document_id)
+            }),
+            signal: controller.signal
+          });
+          state.policySyncResult = {
+            synchronized: result.synchronized,
+            documents: result.documents,
+            time: new Date().toLocaleString()
+          };
+          showNotice(`Imported ${result.synchronized} policy file(s).`);
+          state.policySyncing = false;
+          if (state.page === "policies") renderPage();
+          void loadPolicyDocuments();
+        } catch (error) {
+          const message = error.name === "AbortError"
+            ? "Sync timed out waiting for the server. It may still be running; check the API logs before retrying."
+            : error.message;
+          state.policySyncError = message;
+          showNotice(message, true);
+        } finally {
+          clearTimeout(timeoutId);
+          state.policySyncing = false;
+          if (state.page === "policies") renderPage();
+        }
+      }
       let welcomeRequest;
       function loadChatWelcome() {
         if (state.chatWelcome || welcomeRequest || chatHistory.length) return;
@@ -741,7 +898,7 @@
         }).finally(() => { welcomeRequest = null; });
       }
       function renderChat() {
-        const chatMessages = chatHistory.length ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${item.role === "assistant" ? formatAssistantMessage(item.text) : safe(item.text)}${item.citations?.length ? `<div class="message-note">Sources: ${item.citations.map(safe).join(", ")}</div>` : ""}</div>`).join("") : `<div class="message assistant" data-chat-welcome>${state.chatWelcome
+        const chatMessages = chatHistory.length ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${item.role === "assistant" ? formatAssistantMessage(item.text, item.citations) : safe(item.text)}</div>`).join("") : `<div class="message assistant" data-chat-welcome>${state.chatWelcome
           ? formatAssistantMessage(state.chatWelcome)
           : `Hi, <strong>${safe(state.profile?.name?.trim().split(/\s+/)[0] || "there")}</strong>! Ask an HR question or choose a suggestion below to get started.`}</div>`;
         return `${pageHeading("Here to help", "AI Assistant", "Ask a question in plain language. Profile changes will always ask for your confirmation first.")}
@@ -750,11 +907,11 @@
             <div class="chat-log" id="chat-log">${chatMessages}</div>
             <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Apply my leave">Apply for leave</button><button type="button" class="suggestion" data-prompt="Show my attendance status">Attendance status</button>${state.authRequired ? '<button type="button" class="suggestion" data-prompt="Apply for regularization">Regularization</button>' : ""}</div>
             <form class="chat-form" id="chat-form"><input id="chat-input" autocomplete="off" placeholder="Ask your HR assistant…" aria-label="Message"><button class="send-button" id="send-button" aria-label="Send message"><svg viewBox="0 0 24 24" fill="none"><path d="m4 4 16 8-16 8 3-8-3-8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></form></section>
-            <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="How much annual leave do I have?">How much annual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button></div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
+            <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="How much casual leave do I have?">How much casual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button></div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
       }
       function renderPage() {
         const content = document.getElementById("content");
-        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance, regularization: renderRegularization };
+        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance, policies: renderPolicyDocuments, regularization: renderRegularization };
         const balanceError = state.balanceError
           ? `<article class="card" role="alert"><p class="subhead">Leave balances couldn't be loaded: ${safe(state.balanceError)}</p><button class="assistant-link" data-retry-balances>Retry leave balances</button></article>`
           : "";
@@ -768,6 +925,27 @@
         content.innerHTML = `${balanceError}${attendanceError}${(renderers[state.page] || renderOverview)()}`;
         content.querySelector("[data-retry-balances]")?.addEventListener("click", retryBalances);
         content.querySelector("[data-retry-attendance]")?.addEventListener("click", retryAttendance);
+        content.querySelector("#refresh-policy-files")?.addEventListener("click", loadPolicyDocuments);
+        content.querySelector("#sync-policy-files")?.addEventListener("click", syncPolicyDocuments);
+        content.querySelector("#select-supported-files")?.addEventListener("click", () => {
+          state.selectedPolicyDocumentIds = state.policyDocuments
+            .filter((document) => document.importable)
+            .map((document) => document.document_id);
+          renderPage();
+        });
+        content.querySelector("#clear-policy-selection")?.addEventListener("click", () => {
+          state.selectedPolicyDocumentIds = [];
+          renderPage();
+        });
+        content.querySelectorAll("[data-policy-file-id]").forEach((checkbox) => {
+          checkbox.addEventListener("change", () => {
+            const documentId = checkbox.dataset.policyFileId;
+            state.selectedPolicyDocumentIds = checkbox.checked
+              ? [...new Set([...state.selectedPolicyDocumentIds, documentId])]
+              : state.selectedPolicyDocumentIds.filter((selectedId) => selectedId !== documentId);
+            renderPage();
+          });
+        });
         if (state.page === "assistant") {
           const log = document.getElementById("chat-log");
           if (state.regularizationChatBox) log.append(state.regularizationChatBox);
@@ -955,12 +1133,31 @@
         cancel.textContent = "Cancel";
         box.append(cancel);
         const form = box.querySelector("form");
+        const absentDates = interrupt.absent_dates || [];
         bindRegularization(form, (payload) =>
-          resumeChat({ ...payload, approved: true }, box, interrupt));
+          resumeChat({ ...payload, approved: true }, box, interrupt), absentDates);
+        if (absentDates.length) {
+          const period = form.elements.period;
+          if (absentDates.length === 1) {
+            period.value = "Day";
+            period.dispatchEvent(new Event("input", { bubbles: true }));
+            const workedDate = form.elements.worked_date;
+            workedDate.value = absentDates[0];
+            workedDate.readOnly = true;
+          } else {
+            period.value = "Custom";
+            form.elements.range_start.value = absentDates[0];
+            form.elements.range_end.value = absentDates[absentDates.length - 1];
+            period.dispatchEvent(new Event("input", { bubbles: true }));
+            form.elements.range_start.readOnly = true;
+            form.elements.range_end.readOnly = true;
+          }
+          period.disabled = true;
+        }
         if (interrupt.draft) {
           const { worked_date, reason, missing_time, check_out_time } = interrupt.draft;
-          form.elements.worked_date.value = worked_date;
-          form.elements.reason.value = reason;
+          if (worked_date) form.elements.worked_date.value = worked_date;
+          if (reason) form.elements.reason.value = reason;
           form.elements.missing_time.value = missing_time || "";
           if (check_out_time) form.elements.check_out_time.value = check_out_time;
         }
@@ -983,6 +1180,7 @@
         const message = document.createElement("div");
         let approvalText = "Confirm";
         let resumePayload = { approved: true };
+        let policyChoices = [];
         if (interrupt.kind === "profile_update_confirmation") {
           const changes = interrupt.changes && typeof interrupt.changes === "object"
             ? Object.entries(interrupt.changes).map(([key, value]) => `${(interrupt.labels?.[key] || key.replaceAll("_", " "))}: ${value}`).join("\n")
@@ -1009,13 +1207,41 @@ Reason: ${reason}`;
           message.textContent = `Submit ${interrupt.leave_type} for ${interrupt.requested_days} day(s)?\nAvailable: ${interrupt.available_days} day(s)\n${selectedDays}${interrupt.calendar_note ? `\n\n${interrupt.calendar_note}` : ""}`;
           approvalText = "Submit leave request";
           resumePayload.expected_days = interrupt.days || [];
+        } else if (interrupt.kind === "policy_sync_confirmation") {
+          message.textContent = "Choose the policy files to import.";
+          approvalText = "Import selected";
+          const options = document.createElement("div");
+          options.className = "policy-file-options";
+          policyChoices = (interrupt.files || []).map((file) => {
+            const label = document.createElement("label");
+            label.className = "confirmation-check";
+            const input = document.createElement("input");
+            input.type = "checkbox";
+            input.value = file.id;
+            label.append(input, document.createTextNode(file.name));
+            options.append(label);
+            return input;
+          });
+          message.append(options);
         } else {
           message.textContent = "Review and confirm this requested change.";
         }
         const approve = document.createElement("button");
         approve.className = "action-button";
         approve.textContent = approvalText;
-        approve.addEventListener("click", () => resumeChat(resumePayload, box, interrupt));
+        if (interrupt.kind === "policy_sync_confirmation") {
+          approve.disabled = true;
+          message.addEventListener("change", () => {
+            approve.disabled = !policyChoices.some((choice) => choice.checked);
+          });
+        }
+        approve.addEventListener("click", () => {
+          if (interrupt.kind === "policy_sync_confirmation") {
+            resumePayload.document_ids = policyChoices.filter((choice) => choice.checked)
+              .map((choice) => choice.value);
+          }
+          resumeChat(resumePayload, box, interrupt);
+        });
         const decline = document.createElement("button");
         decline.className = "action-button secondary";
         decline.textContent = interrupt.kind === "leave_cancel_confirmation" ? "Keep leave" : "Cancel";

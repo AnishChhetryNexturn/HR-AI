@@ -40,3 +40,4 @@ class RetrievalRules(BaseModel):
 
     minimum_score: float = Field(ge=0, le=1)
     result_limit: int = Field(gt=0)
+    rrf_k: int = Field(default=60, gt=0)

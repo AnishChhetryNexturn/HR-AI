@@ -228,6 +228,29 @@ def test_zoho_profile_update_fails_when_saved_value_cannot_be_verified() -> None
     http_client.close()
 
 
+def test_zoho_absences_count_only_explicit_absent_dates_inside_the_range() -> None:
+    client, http_client = _client(
+        httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                json={
+                    "attendanceDetails": {
+                        "2025-12-31": {"Status": "Absent"},
+                        "2026-01-01": {"Status": " Absent "},
+                        "2026-01-02": {"Status": ""},
+                        "2026-01-03": {"Status": "Weekend"},
+                        "2026-01-04": {"Status": "Earned Leave"},
+                    }
+                },
+            )
+        )
+    )
+    with http_client:
+        repository = ZohoAttendanceRepository(client, set(), set(), set())
+        absent = repository.get_absent_dates("E1001", date(2026, 1, 1), date(2026, 1, 4))
+    assert absent == [date(2026, 1, 1)]
+
+
 def test_zoho_attendance_summary_returns_zero_when_no_days_are_scheduled() -> None:
     client, http_client = _client(
         httpx.MockTransport(
@@ -538,7 +561,22 @@ def test_zoho_leave_requests_preserve_unmodeled_durations() -> None:
     http_client.close()
 
 
-def test_regularization_submits_self_service_payload_and_verifies_request() -> None:
+@pytest.mark.parametrize(
+    "custom_window, iso_fallback, detail_row_fallback, api_omits_date",
+    [
+        (False, False, False, False),
+        (True, False, False, False),
+        (False, True, False, False),
+        (False, False, True, False),
+        (False, False, False, True),
+    ],
+)
+def test_regularization_submits_self_service_payload_and_verifies_request(
+    custom_window: bool,
+    iso_fallback: bool,
+    detail_row_fallback: bool,
+    api_omits_date: bool,
+) -> None:
     correction = AttendanceCorrection(
         worked_date=date(2025, 1, 2),
         check_in=time(9),
@@ -572,12 +610,36 @@ def test_regularization_submits_self_service_payload_and_verifies_request() -> N
         assert "erecno" not in form
         action = form["type"][0]
         calls.append(action)
-        assert form["startDate"] == form["endDate"] == ["02-Jan-2025"]
+        assert request.url.params.get_list("startDate") == request.url.params.get_list("endDate")
+        submitted_date = "2025-01-02" if iso_fallback else "02-Jan-2025"
         if action == "getExistingRecords":
+            if api_omits_date:
+                return httpx.Response(
+                    200,
+                    json={"status": 0, "result": {"dayList": ["02-Dec-2026"]}},
+                )
+            if detail_row_fallback:
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": 0,
+                        "result": {
+                            "dayList": ["01-Dec-2026"],
+                            "02-Jan-2025": {"date": "02-Jan-2025"},
+                        },
+                    },
+                )
+            if iso_fallback and request.url.params.get_list("startDate") == ["02-Jan-2025"]:
+                return httpx.Response(
+                    200, json={"status": 0, "result": {"dayList": ["01-Dec-2026"]}}
+                )
+            assert request.url.params.get_list("startDate") == [submitted_date]
             assert form["period"] == ["Day"]
-            return httpx.Response(200, json={"status": 0, "result": {"dayList": ["02-Jan-2025"]}})
+            offered_date = "2025-01-02" if custom_window else "02-Jan-2025"
+            return httpx.Response(200, json={"status": 0, "result": {"dayList": [offered_date]}})
+        assert request.url.params.get_list("startDate") == [submitted_date]
         assert json.loads(form["data"][0]) == {
-            "02-Jan-2025": {
+            submitted_date: {
                 "ftime": 540,
                 "ttime": 1020,
                 "reasonanddesc": {"reason": "Forgot to check-out"},
@@ -588,11 +650,20 @@ def test_regularization_submits_self_service_payload_and_verifies_request() -> N
     client, http_client = _client(httpx.MockTransport(respond))
     with http_client:
         repository = ZohoAttendanceRepository(client, set(), set(), set())
-        result = repository.submit_regularization("E1001", [correction])
+        window = (
+            RegularizationRange(
+                period="Custom", start_date=correction.worked_date, end_date=correction.worked_date
+            )
+            if custom_window
+            else None
+        )
+        result = repository.submit_regularization("E1001", [correction], window=window)
         assert result.request_id == "123"
         with pytest.raises(ConflictError, match="already needs review"):
             repository.submit_regularization("E1001", [correction])
-    assert calls == ["records", "getExistingRecords", "addData", "records", "records"]
+    lookup_count = 6 if api_omits_date else 3 if iso_fallback else 1
+    lookups = ["getExistingRecords"] * lookup_count
+    assert calls == ["records", *lookups, "addData", "records", "records"]
 
 
 @pytest.mark.parametrize("applied", [None, True, False])
@@ -656,7 +727,9 @@ def test_week_regularization_uses_full_window_and_verifies_approval(applied: boo
             )
             return httpx.Response(200, json={"status": 0, "result": rows})
         form = parse_qs(request.content.decode())
-        assert form["startDate"] == ["05-Jan-2025"] and form["endDate"] == ["11-Jan-2025"]
+        assert request.url.params.get_list("startDate") == [
+            "05-Jan-2025"
+        ] and request.url.params.get_list("endDate") == ["11-Jan-2025"]
         if form["type"] == ["getExistingRecords"]:
             assert form["period"] == ["Week"]
             return httpx.Response(

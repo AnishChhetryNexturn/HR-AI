@@ -21,8 +21,6 @@ from tests.contract.base import (
     PolicyRetrieverContract,
 )
 
-ROOT = Path(__file__).parents[2]
-
 
 def test_hrms_mock_adapters_satisfy_port_contracts() -> None:
     employees = MockEmployeeRepository()
@@ -31,12 +29,10 @@ def test_hrms_mock_adapters_satisfy_port_contracts() -> None:
     AttendanceRepositoryContract.verify(MockAttendanceRepository())
 
 
-def test_local_service_adapters_satisfy_port_contracts() -> None:
-    PolicyRetrieverContract.verify(InMemoryPolicyRetriever(ROOT / "data" / "policies"))
+def test_local_service_adapters_satisfy_port_contracts(tmp_path: Path) -> None:
+    PolicyRetrieverContract.verify(InMemoryPolicyRetriever(tmp_path))
     LLMProviderContract.verify(FakeLLM())
     AuditorContract.verify(MemoryAuditor())
     AuthenticatorContract.verify(MockAuthenticator("E1001"))
     OAuthLoginContract.verify(MockOAuthLogin())
-    PolicyDocumentSourceContract.verify(
-        MockPolicyDocumentSource(ROOT / "src/hr_ai/infrastructure/hrms/mock/data/policies")
-    )
+    PolicyDocumentSourceContract.verify(MockPolicyDocumentSource())

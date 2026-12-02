@@ -19,7 +19,7 @@ Application guardrails and deterministic domain services
 Domain ports (Protocols)
      |
      v
-Container ---- Mock HRMS / Fake LLM / In-memory retrieval / auditors
+Container ---- HRMS / LLM / Employee policy store / auditors
      |
      +-------- Zoho People OAuth/HR adapters / PostgreSQL adapters
 ```
@@ -37,7 +37,6 @@ not accept an employee identifier.
 | `.github/copilot-instructions.md` | Architecture and contributor rules |
 | `.github/workflows/ci.yml` | Automated lint, type, boundary, and test checks |
 | `config/` | Adapter selections, feature flags, policies, intent examples, and prompts |
-| `data/policies/` | Source Markdown used by policy retrieval |
 | `src/hr_ai/domain/entities/` | Pydantic HR domain records |
 | `src/hr_ai/domain/ports/` | Protocols that infrastructure adapters implement |
 | `src/hr_ai/domain/rules/` and `services/` | Deterministic business rules and services |
@@ -47,14 +46,14 @@ not accept an employee identifier.
 | `src/hr_ai/infrastructure/` | Mock or external-system adapter implementations |
 | `src/hr_ai/interfaces/api/` and `cli/` | HTTP and command-line interfaces |
 | `src/hr_ai/container.py` | Adapter selection and dependency wiring |
-| `scripts/` | Local seed-data and policy-ingestion utilities |
+| `scripts/` | Local database and seed-data utilities |
 | `tests/unit/`, `contract/`, `graph/`, `evals/` | Unit, port, workflow, and behavior tests |
 | `Dockerfile`, `docker-compose.yml` | Local API and PostgreSQL development setup |
 
 Put a new Python module beside the code it extends. For example, add a domain
 Protocol under `src/hr_ai/domain/ports/`, its adapter under
 `src/hr_ai/infrastructure/`, and contract coverage under `tests/contract/`.
-Add policy text under `data/policies/` and configuration or prompt templates
+Import policy documents from Zoho People. Add configuration or prompt templates
 under `config/`; do not put secrets in either location.
 
 ## Publishing and collaborating
@@ -236,7 +235,6 @@ compensatory leave.
 | `make test` | Run unit, contract, graph, and evaluation tests |
 | `make run` | Start the local FastAPI server |
 | `make up` / `make down` | Start/stop API and pgvector PostgreSQL with Compose |
-| `make ingest` | Validate policy documents for local retrieval |
 
 After `make install`, run `pre-commit install` once in every clone. Before
 committing, the hook applies Ruff lint fixes and formatting to staged Python
@@ -303,9 +301,14 @@ organization for local testing:
 3. Check `zoho.employee_fields`, `zoho.profile_update_fields`,
    `zoho.leave_type_names`, and `zoho.attendance` in `config/app.yaml` against
    the field names, leave names, attendance statuses, and organization timezone
-   used by your Zoho People organization. The OAuth scopes must permit employee
-   profile updates, leave reads/creation, and attendance reads and regularization. Do not guess
-   leave-type mappings.
+   used by your Zoho People organization. The default OAuth scopes include
+   `ZOHOPEOPLE.files.ALL`, which Zoho documents for Files API listing and
+   downloads, as well as scopes for employee profile updates, leave reads and
+   creation, and attendance reads and regularization. If you set
+   `HR_AI_ZOHO_SCOPES`, include all scopes required by the enabled features.
+   Files access requires the full `files.ALL` scope documented by Zoho; verify
+   this permission is acceptable for your organization before authorizing.
+   Do not guess leave-type mappings.
    A leave rule with `entitlement_days: null` trusts Zoho's available balance
    as the request limit instead of applying a separate local entitlement cap.
 4. Start the server and open `http://localhost:8000`; employees sign in through
@@ -352,7 +355,7 @@ tool argument, and add feature unit, graph, and evaluation tests.
 
 ## Database modes
 
-The default `database.mode: memory` uses the in-memory retriever, memory auditor,
+The default `database.mode: memory` uses the memory auditor
 and MemorySaver checkpointer. It requires no Postgres or network services.
 
 For local Docker Postgres:
@@ -362,24 +365,44 @@ docker compose up -d postgres
 $env:HR_AI_DATABASE_MODE = "postgres"
 $env:HR_AI_DATABASE_URL = "postgresql://hr_ai:hr_ai@localhost:5432/hr_ai"
 py -3.12 scripts/init_db.py
-py -3.12 scripts/ingest_policies.py
 ```
 
 For hosted Postgres, set `HR_AI_DATABASE_URL` to a pgvector-enabled Postgres 16
 connection string. Non-local URLs are configured with `sslmode=require`; the app
-does not disable certificate checks. Run the init and ingest scripts once before
+does not disable certificate checks. Run the init script once before
 starting the API.
 
-The PostgreSQL auditor, pgvector hybrid retriever, and LangGraph Postgres
+The PostgreSQL auditor and LangGraph Postgres
 checkpointer are used only when `database.mode=postgres`. Memory mode remains
 offline and clears conversation history on process restart.
 
 ## Policy document sync
 
-Policy documents can be listed through `GET /policies/documents`. Syncing them
-requires `POST /policies/sync` with explicit `{"confirmed": true}` and an
-authenticated employee. The mock adapter reads fixture files under
-`src/hr_ai/infrastructure/hrms/mock/data/policies/`. Zoho mode uses the
-configured Zoho People Files API path and the signed-in employee token. Syncing
-always pauses for confirmation in chat and only writes policy chunks or records
-an audit event after approval.
+The **Policy files** section lists all Zoho organization files, including
+unsupported formats. Select individual readable files,
+then use **Sync selected** to import only those choices. PDF, DOCX, Markdown,
+and plain-text files are supported; legacy `.doc` files and other formats are
+shown but cannot be indexed. The page reports the names and count of files whose
+text was successfully extracted and indexed. You can also list files through
+`GET /policies/documents`. Syncing requires `POST /policies/sync` with explicit
+`{"confirmed": true}` and an authenticated employee; an optional `document_ids`
+list limits the sync to selected files. The API includes category metadata, but
+categories do not filter which files are listed or synced. Mock mode has an empty file catalog.
+Zoho mode uses the
+Zoho People Files API `GET /people/api/files/getAllFiles` and
+`GET /people/api/files/downloadFile?fileId=...`, using the signed-in employee
+token. The Zoho OAuth grant must include `ZOHOPEOPLE.files.ALL`; restart the
+app and sign in again after adding this scope so Zoho can issue a token with
+Files access. A 401 can indicate an expired token or a missing API scope, so
+verify the granted scopes if signing in again does not resolve it. The
+document ID, name, date, and category map to `fileID`, `fileName`, `fileDate`,
+and `fileCatName` from `response.result`. Syncing always pauses for confirmation
+in chat and only indexes policy text or records an audit event after approval.
+Imported passages are stored in a per-employee SQLite database outside the
+repository, so they remain available after an app restart. Policy answers use only
+imported passages from files in the signed-in employee’s current Zoho catalog.
+On Windows the default path is
+`%LOCALAPPDATA%\HR-AI\policy_documents.sqlite3`; on other systems it uses the
+platform's user data directory. The database is not application-encrypted;
+protect the service account and its backups with your organization's storage
+controls. This local store is for a single-host deployment.

@@ -4,7 +4,6 @@ adapters:
   employee_repo: mock
   leave_repo: mock
   attendance_repo: mock
-  policy_retriever: in_memory
   llm_provider: fake
   auditor: memory
   auth: mock
@@ -34,7 +33,7 @@ zoho:
   client_secret: ${HR_AI_ZOHO_CLIENT_SECRET:-}
   oauth_state_ttl_seconds: 300
   session_ttl_seconds: 28800
-  scopes: ${HR_AI_ZOHO_SCOPES:-AaaServer.profile.READ,ZOHOPEOPLE.forms.READ,ZOHOPEOPLE.forms.UPDATE,ZOHOPEOPLE.leave.READ,ZOHOPEOPLE.leave.CREATE,ZOHOPEOPLE.leave.UPDATE,ZOHOPEOPLE.attendance.ALL}
+  scopes: ${HR_AI_ZOHO_SCOPES:-AaaServer.profile.READ,ZOHOPEOPLE.forms.READ,ZOHOPEOPLE.forms.UPDATE,ZOHOPEOPLE.leave.READ,ZOHOPEOPLE.leave.CREATE,ZOHOPEOPLE.leave.UPDATE,ZOHOPEOPLE.attendance.ALL,ZOHOPEOPLE.files.ALL}
   employee_fields:
     employee_id: EmployeeID
     email: EmailID
@@ -75,21 +74,27 @@ zoho:
       - Present
       - Absent
   policy_documents:
-    path: ${HR_AI_ZOHO_POLICY_DOCUMENTS_PATH:-/api/files}
-    folder: ${HR_AI_ZOHO_POLICY_DOCUMENTS_FOLDER:-Company Policies}
+    path: ${HR_AI_ZOHO_POLICY_DOCUMENTS_PATH:-/people/api/files/getAllFiles}
+    download_path: ${HR_AI_ZOHO_POLICY_DOCUMENTS_DOWNLOAD_PATH:-/people/api/files/downloadFile}
+    file_type: "1"
+    page_size: 25
+    date_format: "%m-%d-%Y"
+    file_id_parameter: fileId
     allowed_extensions:
       - .md
       - .txt
       - .pdf
+      - .docx
     fields:
-      documents: documents
-      document_id: document_id
-      name: name
-      updated_at: updated_at
-      download_path: download_path
+      documents: result
+      document_id: fileID
+      name: fileName
+      updated_at: fileDate
+      category: fileCatName
 retrieval:
   minimum_score: 0.2
   result_limit: 4
+  rrf_k: 60
 embeddings:
   provider: fake
   model: ${HR_AI_EMBEDDING_MODEL:-embedding-001}

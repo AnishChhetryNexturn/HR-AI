@@ -1,6 +1,8 @@
 import json
+import logging
 from calendar import monthrange
 from datetime import date, datetime
+from itertools import product
 
 # from datetime import timedelta
 from threading import Lock
@@ -19,6 +21,8 @@ from hr_ai.domain.entities.regularization import (
 )
 from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
+
+logger = logging.getLogger(__name__)
 
 
 class ZohoAttendanceRepository:
@@ -59,6 +63,26 @@ class ZohoAttendanceRepository:
             present_days=float(sum(status in self._present_statuses for status in statuses)),
             unpaid_days=float(sum(status in self._unpaid_statuses for status in statuses)),
         )
+
+    def get_absent_dates(self, employee_id: str, start_date: date, end_date: date) -> list[date]:
+        report = self._get_attendance_report(employee_id, start_date, end_date)
+        if not isinstance(report, dict):
+            raise IntegrationError("Zoho attendance report returned an invalid response.")
+        absent = set()
+        for key, row in report.items():
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("Status", "")).strip().casefold() != "absent":
+                continue
+            try:
+                day = date.fromisoformat(key)
+            except ValueError as exc:
+                raise IntegrationError(
+                    "Zoho returned an absent entry with an invalid date."
+                ) from exc
+            if start_date <= day <= end_date:
+                absent.add(day)
+        return sorted(absent)
 
     def _get_attendance_report(self, employee_id: str, start_date: date, end_date: date) -> Any:
         result = self._client.get(
@@ -150,12 +174,14 @@ class ZohoAttendanceRepository:
             except RuntimeError as exc:
                 raise IntegrationError("Zoho returned an invalid regularization report.") from exc
             closed = {"approved", "rejected", "cancelled", "canceled"}
-            if any(
-                expected.keys() & record.corrections.keys()
-                and record.status.casefold() not in closed
-                for record in previous.values()
-            ):
-                raise ConflictError("A regularization request already needs review for this date.")
+            for record in previous.values():
+                overlapping = expected.keys() & record.corrections.keys()
+                if overlapping and record.status.casefold().strip() not in closed:
+                    dates = ", ".join(day.isoformat() for day in sorted(overlapping))
+                    raise ConflictError(
+                        f"Regularization request {record.request_id} already needs review for "
+                        f"{dates}. Zoho status is {record.status}."
+                    )
             try:
                 self._create_regularization(employee_id, corrections, start, end, window)
             except RuntimeError as exc:
@@ -218,13 +244,118 @@ class ZohoAttendanceRepository:
         window: RegularizationRange | None,
     ) -> None:
         path = "/people/api/attendance/addRegularization"
-        date_format = self._regularization_date_format
-        if window is not None:
-            # Zoho documents Day, Week and Month for form discovery.
-            periods = ("Week", "Month") if window.period == "Week" else ("Month",)
+        # Zoho documents Day, Week and Month for form discovery.
+        periods: tuple[str, ...]
+        if start == end:
+            periods = ("Day", "Month")
+        elif window is not None and window.period == "Week":
+            periods = ("Week", "Month")
         else:
-            periods = ("Day", "Month") if start == end else ("Month",)
-        params = {"startDate": start.strftime(date_format), "endDate": end.strftime(date_format)}
+            periods = ("Month",)
+        selected_dates = {item.worked_date for item in corrections}
+        missing_dates = selected_dates.copy()
+        details_for_submission: dict[str, object] | None = None
+        # Zoho can return a different date range when it does not recognize the input format.
+        # Zoho's form example uses month-first numeric dates.
+        formats = tuple(dict.fromkeys((self._regularization_date_format, "%Y-%m-%d", "%m-%d-%Y")))
+        for date_format, period in product(formats, periods):
+            params = {
+                "startDate": start.strftime(date_format),
+                "endDate": end.strftime(date_format),
+            }
+            form = self._client.post(
+                employee_id,
+                path,
+                params=params,
+                data={"type": "getExistingRecords", "period": period},
+            )
+            details = form.get("result")
+            if str(form.get("status")) != "0" or not isinstance(details, dict):
+                logger.warning(
+                    "Zoho regularization form unavailable (period=%s, date_format=%s, "
+                    "status=%s, result_type=%s, has_response_envelope=%s)",
+                    period,
+                    date_format,
+                    form.get("status") if type(form.get("status")) is int else "non-integer",
+                    type(details).__name__,
+                    isinstance(form.get("response"), dict),
+                )
+                raise IntegrationError("Zoho did not return the regularization form.")
+            details_for_submission = details
+            days = details.get("dayList")
+            offered_dates = set()
+            if isinstance(days, list):
+                for value in days:
+                    if not isinstance(value, str):
+                        continue
+                    for fmt in (date_format, "%Y-%m-%d", "%d-%b-%Y"):
+                        try:
+                            offered_dates.add(datetime.strptime(value.strip(), fmt).date())
+                            break
+                        except ValueError:
+                            continue
+            detail_date_formats = tuple(
+                dict.fromkeys((date_format, "%Y-%m-%d", "%d-%b-%Y", "%m-%d-%Y"))
+            )
+            detail_dates = {
+                day
+                for day in selected_dates
+                if any(
+                    isinstance(details.get(day.strftime(fmt)), dict) for fmt in detail_date_formats
+                )
+            }
+            available_dates = offered_dates | detail_dates
+            if selected_dates <= available_dates:
+                break
+            missing_dates = selected_dates - available_dates
+            logger.warning(
+                "Zoho regularization form date check (period=%s, start=%s, end=%s, "
+                "date_format=%s, day_list_type=%s, day_list_count=%s, parsed_count=%s, "
+                "matched_count=%s, missing_dates_have_detail_rows=%s, "
+                "missing_dates_in_month_first_list=%s, bounds_echoed=%s, "
+                "first_offered_date=%s, last_offered_date=%s)",
+                period,
+                start,
+                end,
+                date_format,
+                type(days).__name__,
+                len(days) if isinstance(days, list) else None,
+                len(offered_dates),
+                len(selected_dates & offered_dates),
+                sum(
+                    any(
+                        isinstance(details.get(day.strftime(fmt)), dict)
+                        for fmt in (date_format, "%Y-%m-%d", "%d-%b-%Y", "%m-%d-%Y")
+                    )
+                    for day in missing_dates
+                ),
+                sum(day.strftime("%m-%d-%Y") in days for day in missing_dates)
+                if isinstance(days, list)
+                else None,
+                all(details.get(key) == value for key, value in params.items()),
+                min(offered_dates, default=None),
+                max(offered_dates, default=None),
+            )
+        else:
+            dates = ", ".join(day.isoformat() for day in sorted(missing_dates))
+            logger.warning(
+                "Zoho regularization availability lookup omitted requested dates; "
+                "attempting submission for Zoho-side validation (dates=%s)",
+                dates,
+            )
+            date_format = self._regularization_date_format
+            params = {
+                "startDate": start.strftime(date_format),
+                "endDate": end.strftime(date_format),
+            }
+        if details_for_submission is None:
+            raise IntegrationError("Zoho did not return the regularization form.")
+        if details_for_submission.get("isAttachMentManadatory"):
+            raise ValueError("Zoho requires an attachment. Submit this request in Zoho People.")
+        if details_for_submission.get("isDescriptionMandatory") and any(
+            not item.description for item in corrections
+        ):
+            raise ValueError("Zoho requires a description for this request.")
         payload = {}
         for item in corrections:
             reason = {"reason": item.reason.value}
@@ -235,28 +366,12 @@ class ZohoAttendanceRepository:
                 "ttime": item.check_out.hour * 60 + item.check_out.minute,
                 "reasonanddesc": reason,
             }
-        # Some organizations expose the date through the Month form only.
-        for period in periods:
-            form = self._client.post(
-                employee_id, path, data={**params, "type": "getExistingRecords", "period": period}
-            )
-            details = form.get("result")
-            if str(form.get("status")) != "0" or not isinstance(details, dict):
-                raise IntegrationError("Zoho did not return the regularization form.")
-            days = details.get("dayList")
-            if isinstance(days, list) and all(day in days for day in payload):
-                break
-        else:
-            raise ConflictError("Zoho does not offer regularization for the selected dates.")
-        if details.get("isAttachMentManadatory"):
-            raise ValueError("Zoho requires an attachment. Submit this request in Zoho People.")
-        if details.get("isDescriptionMandatory") and any(
-            not item.description for item in corrections
-        ):
-            raise ValueError("Zoho requires a description for this request.")
         try:
             response = self._client.post(
-                employee_id, path, data={**params, "type": "addData", "data": json.dumps(payload)}
+                employee_id,
+                path,
+                params=params,
+                data={"type": "addData", "data": json.dumps(payload)},
             )
         except IntegrationError as exc:
             if exc.status_code is not None and exc.status_code < 500:
