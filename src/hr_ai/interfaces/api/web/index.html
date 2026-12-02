@@ -270,6 +270,7 @@
           <span class="top-divider"></span>
           <div class="top-user"><div class="avatar" id="top-avatar">--</div><div><div class="top-user-name" id="top-name">Loading profile</div><div class="top-user-role" id="top-role">Employee</div></div></div>
           <button class="logout-button" id="logout" hidden>Sign out</button>
+          <button class="logout-button" id="logout-everywhere" type="button" hidden>Sign out everywhere</button>
         </header>
         <section class="content" id="content" aria-live="polite"><p class="loading">Loading your workspace…</p></section>
       </main>
@@ -283,6 +284,7 @@
       };
       const threadKey = "hr-ai-demo-thread";
       const historyKey = "hr-ai-demo-history";
+      const thinkingMarkup = '<span class="thinking-indicator" aria-hidden="true"><span></span><span></span><span></span></span>';
       let threadId = localStorage.getItem(threadKey) || makeId();
       localStorage.setItem(threadKey, threadId);
       let chatHistory = readHistory();
@@ -294,15 +296,34 @@
         try { return JSON.parse(localStorage.getItem(historyKey) || "[]"); } catch { return []; }
       }
       function saveHistory() { localStorage.setItem(historyKey, JSON.stringify(chatHistory.slice(-40))); }
-      function restartChat() {
-        if (state.busy || (!chatHistory.length && !state.regularizationChatBox)) return;
-        if (!window.confirm("Start a new chat? This clears the conversation from this browser.")) return;
-        threadId = makeId();
+      function resetChatHistory(newThreadId) {
+        threadId = newThreadId;
         localStorage.setItem(threadKey, threadId);
         localStorage.removeItem(historyKey);
         chatHistory = [];
+        state.chatWelcome = null;
         state.regularizationChatBox = null;
         renderPage();
+      }
+      async function restartChat() {
+        if (state.busy || (!chatHistory.length && !state.regularizationChatBox)) return;
+        if (!window.confirm("Delete this conversation and start a new chat?")) return;
+        state.busy = true;
+        updateChatComposer();
+        updateRestartChatButton();
+        try {
+          const result = await api("/chat/restart", {
+            method: "POST",
+            body: JSON.stringify({ thread_id: threadId })
+          });
+          resetChatHistory(result.thread_id);
+        } catch (error) {
+          showNotice(`Couldn't restart chat: ${error.message}`, true);
+        } finally {
+          state.busy = false;
+          updateChatComposer();
+          updateRestartChatButton();
+        }
         document.getElementById("chat-input")?.focus();
       }
       function updateRestartChatButton() {
@@ -890,17 +911,28 @@
       function loadChatWelcome() {
         if (state.chatWelcome || welcomeRequest || chatHistory.length) return;
         welcomeRequest = api("/chat/welcome").then(({ response }) => {
+          if (!response) throw new Error("Empty welcome response");
           state.chatWelcome = response;
           const welcome = document.querySelector("[data-chat-welcome]");
-          if (welcome) welcome.innerHTML = formatAssistantMessage(response);
+          if (welcome) {
+            welcome.removeAttribute("aria-label");
+            welcome.innerHTML = formatAssistantMessage(response);
+          }
         }).catch(() => {
-          // Keep the local greeting when the welcome endpoint is unavailable.
-        }).finally(() => { welcomeRequest = null; });
+          const welcome = document.querySelector("[data-chat-welcome]");
+          if (welcome) {
+            welcome.removeAttribute("aria-label");
+            welcome.textContent = "Couldn't load the welcome message. You can still ask a question.";
+          }
+        }).finally(() => {
+          welcomeRequest = null;
+          updateChatComposer();
+        });
       }
       function renderChat() {
-        const chatMessages = chatHistory.length ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${item.role === "assistant" ? formatAssistantMessage(item.text, item.citations) : safe(item.text)}</div>`).join("") : `<div class="message assistant" data-chat-welcome>${state.chatWelcome
-          ? formatAssistantMessage(state.chatWelcome)
-          : `Hi, <strong>${safe(state.profile?.name?.trim().split(/\s+/)[0] || "there")}</strong>! Ask an HR question or choose a suggestion below to get started.`}</div>`;
+        const chatMessages = chatHistory.length
+          ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${item.role === "assistant" ? formatAssistantMessage(item.text, item.citations) : safe(item.text)}</div>`).join("")
+          : `<div class="message assistant" data-chat-welcome role="status"${state.chatWelcome ? "" : ' aria-label="Loading welcome message"'}>${state.chatWelcome ? formatAssistantMessage(state.chatWelcome) : thinkingMarkup}</div>`;
         return `${pageHeading("Here to help", "AI Assistant", "Ask a question in plain language. Profile changes will always ask for your confirmation first.")}
           <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">People Assistant</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> ${state.authRequired ? "Connected · Zoho People" : "Available · Demo mode"}</div></div>
             <button class="logout-button chat-restart" id="restart-chat" type="button"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Restart chat</button></div>
@@ -951,7 +983,7 @@
           if (state.regularizationChatBox) log.append(state.regularizationChatBox);
           if (chatHistory.length) log.scrollTop = log.scrollHeight;
           loadChatWelcome();
-          updateChatRegularizationControls();
+          updateChatComposer();
           updateRestartChatButton();
           document.getElementById("restart-chat").addEventListener("click", restartChat);
           document.getElementById("chat-form").addEventListener("submit", (event) => {
@@ -961,6 +993,7 @@
           });
           content.querySelectorAll("[data-prompt]").forEach((button) => button.addEventListener("click", () => {
             const input = document.getElementById("chat-input");
+            if (chatComposerBlocked()) return;
             input.value = button.dataset.prompt || "";
             input.focus();
             input.setSelectionRange(input.value.length, input.value.length);
@@ -1039,6 +1072,7 @@
         document.getElementById("top-name").textContent = profile.name;
         document.getElementById("top-role").textContent = profile.job_title;
         document.getElementById("logout").hidden = !state.authRequired;
+        document.getElementById("logout-everywhere").hidden = !state.authRequired;
       }
       function loadOptionalData(path, fallback) {
         return api(path).then(
@@ -1115,12 +1149,16 @@
         saveHistory();
         renderPage();
       }
-      function updateChatRegularizationControls() {
-        const blocked = Boolean(state.regularizationChatBox);
+      function chatComposerBlocked() {
+        return Boolean(state.busy || welcomeRequest || state.regularizationChatBox);
+      }
+      function updateChatComposer() {
+        const blocked = chatComposerBlocked();
         for (const id of ["chat-input", "send-button"]) {
           const element = document.getElementById(id);
           if (element) element.disabled = blocked;
         }
+        document.querySelectorAll("[data-prompt]").forEach((button) => { button.disabled = blocked; });
       }
       function addRegularizationConfirmation(interrupt) {
         const box = document.createElement("div");
@@ -1166,7 +1204,7 @@
         const log = document.getElementById("chat-log");
         log.append(box);
         log.scrollTop = log.scrollHeight;
-        updateChatRegularizationControls();
+        updateChatComposer();
         if (interrupt.draft?.missing_time) form.requestSubmit();
       }
       function addConfirmation(interrupt) {
@@ -1197,6 +1235,12 @@ Check-out: ${check_out.slice(0, 5)}
 Reason: ${reason}`;
           approvalText = "Confirm and submit";
           resumePayload = { approved: true, confirmed: true, expected: interrupt.expected };
+        } else if (interrupt.kind === "leave_cancel_confirmation") {
+          const { request_id, leave_type, start_date, end_date, requested_days, status } = interrupt;
+          const dates = start_date === end_date ? start_date : `${start_date} to ${end_date}`;
+          const duration = `${requested_days} ${Number(requested_days) === 1 ? "day" : "days"}`;
+          message.textContent = `Cancel this leave request?\n\n${leave_type} · ${duration}\nDates: ${dates}\nReference: ${request_id}${status ? `\nStatus: ${status}` : ""}`;
+          approvalText = "Cancel leave";
         } else if (interrupt.kind === "leave_request_confirmation") {
           const selectedDays = (interrupt.days || []).map((day) => {
             const duration = day.duration === "half_day"
@@ -1253,6 +1297,7 @@ Reason: ${reason}`;
       async function resumeChat(payload, confirmationBox, interrupt) {
         if (state.busy) return;
         state.busy = true;
+        updateChatComposer();
         updateRestartChatButton();
         let resumeRequested = false;
         const isRegularization = interrupt.kind === "regularization_confirmation"
@@ -1291,6 +1336,7 @@ Reason: ${reason}`;
           showNotice(error.message, true);
         } finally {
           state.busy = false;
+          updateChatComposer();
           updateRestartChatButton();
         }
       }
@@ -1310,18 +1356,16 @@ Reason: ${reason}`;
       }
       async function sendMessage(rawMessage) {
         const message = String(rawMessage || "").trim();
-        if (!message || state.busy || state.regularizationChatBox) return;
+        if (!message || chatComposerBlocked()) return;
         state.busy = true;
         appendMessage("user", message);
         const input = document.getElementById("chat-input");
-        const button = document.getElementById("send-button");
         if (input) input.value = "";
-        if (button) button.disabled = true;
         const waiting = document.createElement("div");
         waiting.className = "message assistant";
         waiting.setAttribute("role", "status");
         waiting.setAttribute("aria-label", "Assistant is thinking");
-        waiting.innerHTML = '<span class="thinking-indicator" aria-hidden="true"><span></span><span></span><span></span></span>';
+        waiting.innerHTML = thinkingMarkup;
         const log = document.getElementById("chat-log");
         if (log) {
           log.append(waiting);
@@ -1330,6 +1374,11 @@ Reason: ${reason}`;
         try {
           const result = await api("/chat", { method: "POST", body: JSON.stringify({ thread_id: threadId, message }) });
           waiting.remove();
+          if (result.thread_id !== threadId) {
+            resetChatHistory(result.thread_id);
+            if (result.response) showNotice(result.response);
+            return;
+          }
           if (result.response) appendMessage("assistant", result.response, result.citations || []);
           if (result.interrupts?.length) {
             if (state.page !== "assistant") changePage("assistant");
@@ -1345,11 +1394,10 @@ Reason: ${reason}`;
           showNotice(error.message, true);
         } finally {
           state.busy = false;
+          updateChatComposer();
           updateRestartChatButton();
           const currentInput = document.getElementById("chat-input");
-          const currentButton = document.getElementById("send-button");
-          if (currentInput) currentInput.focus();
-          if (currentButton) currentButton.disabled = Boolean(state.regularizationChatBox);
+          if (currentInput && !currentInput.disabled) currentInput.focus();
         }
       }
       document.querySelectorAll(".nav button").forEach((button) => button.addEventListener("click", () => changePage(button.dataset.page)));
@@ -1357,6 +1405,19 @@ Reason: ${reason}`;
       document.getElementById("logout").addEventListener("click", async () => {
         await fetch("/auth/logout", { method: "POST" });
         window.location.assign("/");
+      });
+      document.getElementById("logout-everywhere").addEventListener("click", async (event) => {
+        if (!window.confirm("Sign out of NexHR in all browsers and devices?")) return;
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          const response = await fetch("/auth/logout-everywhere", { method: "POST" });
+          if (!response.ok) throw new Error(`Request failed (${response.status})`);
+          window.location.assign("/");
+        } catch (error) {
+          showNotice(`Couldn't sign out everywhere: ${error.message}`, true);
+          button.disabled = false;
+        }
       });
       loadWorkspace();
     </script>

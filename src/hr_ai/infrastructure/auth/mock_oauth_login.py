@@ -25,3 +25,8 @@ class MockOAuthLogin:
 
     def logout(self, session_id: str) -> None:
         self._sessions.discard(session_id)
+
+    def logout_everywhere(self, session_id: str) -> None:
+        if session_id not in self._sessions:
+            raise PermissionError("Invalid OAuth session")
+        self._sessions.clear()

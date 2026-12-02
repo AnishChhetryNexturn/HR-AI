@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from unittest.mock import Mock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from hr_ai.container import build_container
@@ -98,6 +99,28 @@ def test_chat_refuses_to_resume_another_employees_thread() -> None:
         json={"thread_id": "owned-thread", "resume_payload": True},
     )
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_restart_deletes_owned_chat_checkpoints(typed: bool) -> None:
+    container = build_container()
+    client = TestClient(create_app(container))
+    thread_id = "chat-to-restart"
+    config = {"configurable": {"thread_id": thread_id}}
+    assert client.post("/chat", json={"thread_id": thread_id, "message": "Hello"}).is_success
+    assert list(container.checkpointer.list(config))
+
+    path = "/chat" if typed else "/chat/restart"
+    body = {"thread_id": thread_id, **({"message": "restart chat"} if typed else {})}
+    container.auth.employee_id = "E1002"
+    assert client.post(path, json=body).status_code == 403
+    assert list(container.checkpointer.list(config))
+
+    container.auth.employee_id = "E1001"
+    restarted = client.post(path, json=body)
+    assert restarted.status_code == 200
+    assert restarted.json()["thread_id"] != thread_id
+    assert not list(container.checkpointer.list(config))
 
 
 def test_browser_oauth_routes_validate_state_and_manage_http_only_cookies() -> None:

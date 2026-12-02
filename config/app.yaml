@@ -31,6 +31,7 @@ zoho:
   redirect_uri: ${HR_AI_ZOHO_REDIRECT_URI:-http://localhost:8000/auth/callback}
   client_id: ${HR_AI_ZOHO_CLIENT_ID:-}
   client_secret: ${HR_AI_ZOHO_CLIENT_SECRET:-}
+  token_encryption_key: ${HR_AI_ZOHO_TOKEN_ENCRYPTION_KEY:-}
   oauth_state_ttl_seconds: 300
   session_ttl_seconds: 28800
   scopes: ${HR_AI_ZOHO_SCOPES:-AaaServer.profile.READ,ZOHOPEOPLE.forms.READ,ZOHOPEOPLE.forms.UPDATE,ZOHOPEOPLE.leave.READ,ZOHOPEOPLE.leave.CREATE,ZOHOPEOPLE.leave.UPDATE,ZOHOPEOPLE.attendance.ALL,ZOHOPEOPLE.files.ALL}

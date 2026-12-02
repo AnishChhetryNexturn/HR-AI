@@ -160,6 +160,8 @@ def interpret_request(
         "Use attendance.absences to count or list absent days and identify dates for "
         "regularization. Give inclusive start_date and end_date, using Monday to Sunday for weeks. "
         "Distinguish history/status reads from new applications and cancellations. "
+        "Use policy.answer for questions about the organization's HR policies, including "
+        "certification and bereavement policies. The application checks file availability. "
         "Use profile.read for the user's own profile or a supported field on it. "
         "Use profile.editable_fields for questions about which profile fields can be changed. "
         "For profile edits, use profile.update even if the field is unsupported so the app can "

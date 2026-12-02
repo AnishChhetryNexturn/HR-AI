@@ -1,6 +1,7 @@
 """Composition root: the only module that selects concrete adapters."""
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ from hr_ai.infrastructure.observability.logging import configure_logging
 from hr_ai.infrastructure.persistence.checkpointer import create_checkpointer
 from hr_ai.infrastructure.persistence.memory_auditor import MemoryAuditor
 from hr_ai.infrastructure.persistence.postgres_auditor import PostgresAuditor
+from hr_ai.infrastructure.persistence.postgres_oauth_sessions import PostgresOAuthSessionStore
 from hr_ai.infrastructure.persistence.sqlite_employee_policy_store import (
     SQLiteEmployeePolicyStore,
 )
@@ -68,6 +70,7 @@ class RuntimeContainer:
     eligibility: EligibilityService
     change_validator: ChangeValidator
     config_dir: Path
+    close_oauth_sessions: Callable[[], None] | None = None
 
 
 def _adapter_name(settings: Settings, key: str) -> str:
@@ -120,6 +123,7 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
         _initialize_postgres(database_url)
 
     zoho_auth: ZohoPeopleOAuthAuthenticator | None = None
+    oauth_sessions: PostgresOAuthSessionStore | None = None
     oauth_login: OAuthLogin | None = None
     auth_name = _adapter_name(settings, "auth")
     if auth_name == "mock":
@@ -130,6 +134,10 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
     elif auth_name == "jwt":
         auth = JwtAuthenticator(settings.auth.get("jwt_secret", ""))
     elif auth_name == "zoho_accounts":
+        if database_mode == "postgres":
+            oauth_sessions = PostgresOAuthSessionStore(
+                database_url, str(settings.zoho.get("token_encryption_key", ""))
+            )
         zoho_auth = ZohoPeopleOAuthAuthenticator(
             client_id=settings.zoho.get("client_id", ""),
             client_secret=settings.zoho.get("client_secret", ""),
@@ -139,6 +147,7 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
             scopes=settings.zoho.get("scopes", ""),
             oauth_state_ttl_seconds=int(settings.zoho.get("oauth_state_ttl_seconds", 0)),
             session_ttl_seconds=int(settings.zoho.get("session_ttl_seconds", 0)),
+            session_store=oauth_sessions,
         )
         auth = zoho_auth
         oauth_login = zoho_auth
@@ -293,6 +302,7 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
         eligibility=EligibilityService(LeaveRuleEngine(leave_rules)),
         change_validator=ChangeValidator(field_policy),
         config_dir=config_dir,
+        close_oauth_sessions=oauth_sessions.close if oauth_sessions is not None else None,
     )
 
 

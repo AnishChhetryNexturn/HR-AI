@@ -101,7 +101,13 @@ def test_policy_answer_without_exact_citation_is_refused(zoho_policy_catalog) ->
     )
     assert result["citations"] == []
     assert "supported HR topics" in result["response"]
-    assert [role for role, _ in container.llm.calls] == ["router", "answer", "verifier"]
+    assert [role for role, _ in container.llm.calls] == [
+        "router",
+        "answer",
+        "verifier",
+        "answer",
+        "verifier",
+    ]
 
 
 def test_policy_answer_rejected_by_verifier_is_refused(zoho_policy_catalog) -> None:
@@ -330,6 +336,23 @@ def test_general_leave_question_identifies_unimported_leave_policy(tmp_path: Pat
     assert result["citations"] == []
 
 
+def test_first_turn_leave_policy_retries_failed_verification(zoho_policy_catalog, monkeypatch):
+    container = zoho_policy_catalog(make_container({"router": "out_of_scope"}), imported=True)
+    verdicts = iter([False, True])
+    monkeypatch.setattr(
+        "hr_ai.application.features.policy_qa.graph.verify_answer", lambda *_: next(verdicts)
+    )
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": "tell me about leave policy"},
+        {"configurable": {"thread_id": "first-turn-leave-policy"}},
+    )
+    assert result["intent"] == "policy_qa"
+    assert "leave.md" in result["citations"]
+    prompts = [prompt for role, prompt in container.llm.calls if role == "answer"]
+    assert len(prompts) == 2
+    assert "previous draft failed verification" in prompts[1]
+
+
 def test_policy_answer_with_unrecognized_verdict_is_refused(zoho_policy_catalog) -> None:
     container = zoho_policy_catalog(
         make_container({"answer": "The policy provides leave. [ml_pl.md]", "verifier": "probably"}),
@@ -342,6 +365,26 @@ def test_policy_answer_with_unrecognized_verdict_is_refused(zoho_policy_catalog)
     )
     assert result["citations"] == []
     assert "supported HR topics" in result["response"]
+
+
+def test_certification_question_reaches_policy_lookup(tmp_path: Path) -> None:
+    container = make_container({"router": "out_of_scope"})
+    container.settings.adapters["llm_provider"] = "gemini"
+    container.employee_policy_store = SQLiteEmployeePolicyStore(tmp_path / "policy.sqlite3")
+    document = PolicyDocument(
+        document_id="certification",
+        name="NexTurn_Certification_Policy_India.pdf",
+        source="zoho_people",
+        updated_at=datetime.now(UTC),
+    )
+    container.policy_document_source = SimpleNamespace(list_documents=lambda _: [document])
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": "tell me about certification policy"},
+        {"configurable": {"thread_id": "certification-policy-routing"}},
+    )
+    assert result["intent"] == "policy_qa"
+    assert document.name in result["response"]
+    assert "haven't been imported yet" in result["response"]
 
 
 def test_core_feature_plugins_run_with_mock_data() -> None:
