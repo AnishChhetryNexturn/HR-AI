@@ -16,6 +16,7 @@ from hr_ai.application.features.attendance_regularization.details import (
     is_follow_up,
     matches_expected_reply,
 )
+from hr_ai.application.features.attendance_status.absences import asks_for_absences
 from hr_ai.application.features.leave_request.tools import (
     looks_like_leave_follow_up,
     parse_expected_leave_reply,
@@ -69,6 +70,7 @@ def route_intent(
                 "What would you like to do next?"
             ),
             "conversation": [],
+            "absent_dates": [],
             "leave_conflict_ids": [],
             "last_submitted_request": {},
             "previous_request_history": "",
@@ -233,6 +235,37 @@ def route_intent(
                 return {"intent": pending, "message": session.replace("_", " ")}
             return {"intent": pending}
 
+    refers_to_absences = (
+        re.search(r"\b(?:regulari[sz]e|regulari[sz]ation)\b", normalized)
+        and re.search(r"\b(?:those|these|that|this) (?:absent )?(?:days?|dates?)\b", normalized)
+        and not re.search(r"\b(?:how many|which|show|list|check)\b", normalized)
+    )
+    follows_absence_lookup = state.get("previous_operation") in {
+        "attendance.absences",
+        "regularization.from_absences",
+    } and re.fullmatch(
+        r"(?:(?:can|could|would) you |please )?(?:apply|raise|prepare|start) "
+        r"(?:(?:for|a|my) )?regulari[sz]ation(?: requests?)?",
+        normalized,
+    )
+    if "attendance_regularization" in allowed_intents and (
+        refers_to_absences or follows_absence_lookup
+    ):
+        if not state.get("absent_dates"):
+            return {
+                **cleared_draft,
+                "intent": "out_of_scope",
+                "response": (
+                    "I don't have absent dates to prefill. Ask me to check your absences "
+                    "for a week, month, or date range first."
+                ),
+            }
+        return {
+            **cleared_draft,
+            "intent": "attendance_regularization",
+            "structured_operation": {"operation": "regularization.from_absences"},
+        }
+
     direct_match = _match_direct_example(message, all_intents)
     exact_configured_prompt = bool(
         direct_match
@@ -274,7 +307,9 @@ def route_intent(
                 "recent_history": recent_turns[-limit:] if limit and not new_regularization else [],
             },
         )
-        if decision is not None:
+        if decision is not None and (
+            not asks_for_absences(message) or decision.operation == "attendance.absences"
+        ):
             intent = OPERATIONS[decision.operation]
             carry = pending and intent == pending
             return {
@@ -284,6 +319,13 @@ def route_intent(
                     mode="json", exclude_none=True, exclude_unset=True
                 ),
             }
+
+    if "attendance_status" in allowed_intents and asks_for_absences(message):
+        return {
+            **cleared_draft,
+            "intent": "attendance_status",
+            "structured_operation": {"operation": "attendance.absences"},
+        }
 
     if new_regularization and "attendance_regularization" in allowed_intents:
         return {"intent": "attendance_regularization", **cleared_draft}

@@ -4,7 +4,6 @@ adapters:
   employee_repo: mock
   leave_repo: mock
   attendance_repo: mock
-  policy_retriever: in_memory
   llm_provider: fake
   auditor: memory
   auth: mock

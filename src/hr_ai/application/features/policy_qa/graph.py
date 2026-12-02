@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
@@ -7,10 +8,81 @@ from hr_ai.application.features.policy_qa.tools import retrieve_policy
 from hr_ai.application.graph.state import GraphState
 from hr_ai.application.guardrails.grounding_verifier import has_citations, verify_answer
 from hr_ai.application.guardrails.refusal import refusal_response
+from hr_ai.application.policy_documents import PolicyDocumentSyncService
 from hr_ai.application.runtime import RuntimeServices
 from hr_ai.domain.entities.policy import PolicyChunk
+from hr_ai.domain.entities.policy_document import PolicyDocument
+from hr_ai.domain.errors import IntegrationError
 
 logger = logging.getLogger(__name__)
+
+_GENERIC_FILE_TERMS = {
+    "company",
+    "document",
+    "employee",
+    "employees",
+    "file",
+    "global",
+    "group",
+    "guide",
+    "hr",
+    "india",
+    "leave",
+    "nexturn",
+    "policies",
+    "policy",
+    "pdf",
+    "docx",
+}
+
+
+def _matching_documents(question: str, documents: list[PolicyDocument]) -> list[PolicyDocument]:
+    question_terms = set(re.findall(r"[^\W_]+", question.casefold()))
+    terms = question_terms - _GENERIC_FILE_TERMS
+    titles = [
+        (document, set(re.findall(r"[^\W_]+", document.name.rsplit(".", 1)[0].casefold())))
+        for document in documents
+    ]
+    specific = [document for document, title in titles if terms & title]
+    if specific or "leave" not in question_terms:
+        return specific
+    return [document for document, title in titles if {"leave", "policy"} <= title]
+
+
+def _unavailable_policy_reason(
+    services: RuntimeServices,
+    employee_id: str,
+    question: str,
+    documents: list[PolicyDocument] | None,
+) -> str:
+    if documents is None:
+        return (
+            "I couldn't check which policy files you can access in Zoho People. Try again shortly."
+        )
+    imported = services.employee_policy_store.imported_document_ids(employee_id)
+    matches = _matching_documents(question, documents)
+    ready = [
+        document.name
+        for document in matches
+        if document.importable and document.document_id not in imported
+    ]
+    if ready:
+        return (
+            "These available files may cover your question and haven't been imported yet.\n\n"
+            + "\n".join(f"- {name}" for name in ready)
+            + "\n\nSay “import policy files” to choose them, then ask your question again."
+        )
+    if any(document.document_id in imported for document in matches):
+        return "I couldn't find enough information to answer in the imported policy files."
+    if matches:
+        return (
+            "I found files that may cover your question, but their formats can't be imported.\n\n"
+            + "\n".join(f"- {document.name}" for document in matches)
+        )
+    return (
+        "I couldn't find an answer in the imported policies or a matching filename "
+        "in the files available to you. Say “list policy files” to browse them."
+    )
 
 
 class PolicyQAState(GraphState, total=False):
@@ -23,6 +95,7 @@ class PolicyQAState(GraphState, total=False):
     draft: str
     verification_passed: bool
     citation_valid: bool
+    policy_catalog: list[PolicyDocument] | None
 
 
 def _is_short_follow_up(message: str) -> bool:
@@ -31,12 +104,21 @@ def _is_short_follow_up(message: str) -> bool:
 
 
 def build_graph(services: RuntimeServices) -> Any:
-    def retrieve(state: PolicyQAState) -> dict[str, list[PolicyChunk]]:
+    def retrieve(state: PolicyQAState) -> dict[str, Any]:
         query = state["message"]
         employee_id = state.get("employee_id")
-        chunks = retrieve_policy(services, query, employee_id)
-        if any(chunk.score >= services.retrieval_rules.minimum_score for chunk in chunks):
-            return {"retrieved_chunks": chunks}
+        if not employee_id:
+            return {"retrieved_chunks": [], "policy_catalog": None}
+        try:
+            documents = PolicyDocumentSyncService(services).list_documents(employee_id)
+        except (IntegrationError, RuntimeError, ValueError):
+            return {"retrieved_chunks": [], "policy_catalog": None}
+        matching = _matching_documents(query, documents)
+        chunks = retrieve_policy(services, query, employee_id, matching or documents)
+        if matching or any(
+            chunk.score >= services.retrieval_rules.minimum_score for chunk in chunks
+        ):
+            return {"retrieved_chunks": chunks, "policy_catalog": documents}
 
         if _is_short_follow_up(query):
             previous_user_message = next(
@@ -50,9 +132,15 @@ def build_graph(services: RuntimeServices) -> Any:
             if previous_user_message:
                 contextual_query = f"{previous_user_message} {query}"
                 return {
-                    "retrieved_chunks": retrieve_policy(services, contextual_query, employee_id)
+                    "retrieved_chunks": retrieve_policy(
+                        services,
+                        contextual_query,
+                        employee_id,
+                        _matching_documents(contextual_query, documents) or documents,
+                    ),
+                    "policy_catalog": documents,
                 }
-        return {"retrieved_chunks": chunks}
+        return {"retrieved_chunks": chunks, "policy_catalog": documents}
 
     def relevance_gate(state: PolicyQAState) -> dict[str, list[PolicyChunk]]:
         relevant = [
@@ -113,7 +201,15 @@ def build_graph(services: RuntimeServices) -> Any:
             len(chunks),
             top_score,
         )
-        return {"response": refusal_response(services), "citations": []}
+        employee_id = state.get("employee_id")
+        response = (
+            _unavailable_policy_reason(
+                services, employee_id, state["message"], state.get("policy_catalog")
+            )
+            if stage == "relevance" and employee_id
+            else refusal_response(services)
+        )
+        return {"response": response, "citations": []}
 
     graph = StateGraph(PolicyQAState)
     graph.add_node("retrieve", retrieve)

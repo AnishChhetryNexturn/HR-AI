@@ -33,7 +33,7 @@ def rank_policy_chunks(
     limit: int,
 ) -> list[PolicyChunk]:
     """Rank passages by query-term overlap."""
-    punctuation = str.maketrans("", "", string.punctuation)
+    punctuation = str.maketrans({char: " " for char in string.punctuation})
     terms = set(query.lower().translate(punctuation).split()) - _STOPWORDS
     ranked: list[PolicyChunk] = []
     for chunk in chunks:

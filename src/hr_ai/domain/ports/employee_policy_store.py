@@ -6,6 +6,8 @@ from hr_ai.domain.entities.policy import PolicyChunk
 class EmployeePolicyStore(Protocol):
     """Persist and retrieve policy passages scoped to one employee."""
 
+    def imported_document_ids(self, employee_id: str) -> set[str]: ...
+
     def replace_documents(
         self,
         employee_id: str,
@@ -17,4 +19,6 @@ class EmployeePolicyStore(Protocol):
         employee_id: str,
         query: str,
         limit: int,
+        *,
+        document_ids: set[str] | None = None,
     ) -> list[PolicyChunk]: ...

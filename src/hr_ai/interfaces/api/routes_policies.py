@@ -23,7 +23,8 @@ def list_policy_documents(
 ) -> list[dict[str, str | bool]]:
     container = get_container(request)
     employee_id = authenticate_employee(container, credentials, request)
-    documents = container.policy_document_source.list_documents(employee_id)
+    documents = PolicyDocumentSyncService(container).list_documents(employee_id)
+    imported = container.employee_policy_store.imported_document_ids(employee_id)
     return [
         {
             "document_id": document.document_id,
@@ -33,6 +34,7 @@ def list_policy_documents(
             "supported": document.supported,
             "category": document.category or "",
             "importable": document.importable,
+            "imported": document.importable and document.document_id in imported,
         }
         for document in documents
     ]

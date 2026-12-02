@@ -42,14 +42,18 @@ class PolicyDocumentSyncService:
         self.services = services
 
     def list_documents(self, employee_id: str) -> list[PolicyDocument]:
-        return self.services.policy_document_source.list_documents(employee_id)
+        return [
+            document
+            for document in self.services.policy_document_source.list_documents(employee_id)
+            if document.source == "zoho_people"
+        ]
 
     def sync(
         self,
         employee_id: str,
         document_ids: list[str] | None = None,
     ) -> list[PolicyDocument]:
-        documents = self.services.policy_document_source.list_documents(employee_id)
+        documents = self.list_documents(employee_id)
         if document_ids is None:
             selected_documents = [document for document in documents if document.importable]
         else:
