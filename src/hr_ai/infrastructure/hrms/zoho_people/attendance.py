@@ -245,6 +245,7 @@ class ZohoAttendanceRepository:
     ) -> None:
         path = "/people/api/attendance/addRegularization"
         # Zoho documents Day, Week and Month for form discovery.
+        periods: tuple[str, ...]
         if start == end:
             periods = ("Day", "Month")
         elif window is not None and window.period == "Week":
@@ -253,6 +254,7 @@ class ZohoAttendanceRepository:
             periods = ("Month",)
         selected_dates = {item.worked_date for item in corrections}
         missing_dates = selected_dates.copy()
+        details_for_submission: dict[str, object] | None = None
         # Zoho can return a different date range when it does not recognize the input format.
         # Zoho's form example uses month-first numeric dates.
         formats = tuple(dict.fromkeys((self._regularization_date_format, "%Y-%m-%d", "%m-%d-%Y")))
@@ -279,6 +281,7 @@ class ZohoAttendanceRepository:
                     isinstance(form.get("response"), dict),
                 )
                 raise IntegrationError("Zoho did not return the regularization form.")
+            details_for_submission = details
             days = details.get("dayList")
             offered_dates = set()
             if isinstance(days, list):
@@ -345,9 +348,11 @@ class ZohoAttendanceRepository:
                 "startDate": start.strftime(date_format),
                 "endDate": end.strftime(date_format),
             }
-        if details.get("isAttachMentManadatory"):
+        if details_for_submission is None:
+            raise IntegrationError("Zoho did not return the regularization form.")
+        if details_for_submission.get("isAttachMentManadatory"):
             raise ValueError("Zoho requires an attachment. Submit this request in Zoho People.")
-        if details.get("isDescriptionMandatory") and any(
+        if details_for_submission.get("isDescriptionMandatory") and any(
             not item.description for item in corrections
         ):
             raise ValueError("Zoho requires a description for this request.")
