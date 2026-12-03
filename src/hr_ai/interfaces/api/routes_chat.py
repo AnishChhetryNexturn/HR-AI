@@ -1,4 +1,5 @@
 from typing import Annotated, Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -6,11 +7,36 @@ from langgraph.types import Command
 
 from hr_ai.application.chat_text import starts_new_regularization, wants_fresh_chat
 from hr_ai.application.features.welcome.tools import welcome_message
+from hr_ai.infrastructure.observability.timing import timed
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
-from hr_ai.interfaces.api.schemas import ChatRequest, ChatResponse
+from hr_ai.interfaces.api.schemas import ChatRequest, ChatResponse, ChatThread
 
 router = APIRouter()
 bearer = HTTPBearer(auto_error=False)
+
+
+def _owned_chat_snapshot(graph: Any, config: dict[str, Any], employee_id: str) -> Any:
+    with timed("chat.checkpoint.read_before"):
+        snapshot = graph.get_state(config)
+    thread_owner = snapshot.values.get("employee_id")
+    if thread_owner is not None and thread_owner != employee_id:
+        raise HTTPException(status_code=403, detail="This conversation belongs to another employee")
+    return snapshot
+
+
+@router.post("/chat/restart", response_model=ChatThread)
+def restart_chat(
+    body: ChatThread,
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> ChatThread:
+    container = get_container(request)
+    employee_id = authenticate_employee(container, credentials, request)
+    config = {"configurable": {"thread_id": body.thread_id}}
+    snapshot = _owned_chat_snapshot(request.app.state.graph, config, employee_id)
+    if snapshot.values.get("employee_id") == employee_id:
+        container.checkpointer.delete_thread(body.thread_id)
+    return ChatThread(thread_id=str(uuid4()))
 
 
 @router.get("/chat/welcome")
@@ -33,13 +59,18 @@ def chat(
 ) -> ChatResponse:
     """Run or resume a graph invocation for the authenticated employee."""
     container = get_container(request)
-    employee_id = authenticate_employee(container, credentials, request)
+    with timed("chat.authentication"):
+        employee_id = authenticate_employee(container, credentials, request)
     graph = request.app.state.graph
     config = {"configurable": {"thread_id": body.thread_id}}
-    snapshot = graph.get_state(config)
-    thread_owner = snapshot.values.get("employee_id")
-    if thread_owner is not None and thread_owner != employee_id:
-        raise HTTPException(status_code=403, detail="This conversation belongs to another employee")
+    snapshot = _owned_chat_snapshot(graph, config, employee_id)
+    if body.resume_payload is None and body.message and wants_fresh_chat(body.message):
+        if snapshot.values.get("employee_id") == employee_id:
+            container.checkpointer.delete_thread(body.thread_id)
+        return ChatResponse(
+            thread_id=str(uuid4()),
+            response="I've deleted this conversation. What would you like to do next?",
+        )
     pending = [item.value for task in snapshot.tasks for item in task.interrupts]
     if body.resume_payload is not None:
         if body.message:
@@ -48,7 +79,8 @@ def chat(
             )
         if not pending:
             raise HTTPException(status_code=409, detail="There is no pending confirmation.")
-        result: dict[str, Any] = graph.invoke(Command(resume=body.resume_payload), config)
+        with timed("chat.workflow"):
+            result: dict[str, Any] = graph.invoke(Command(resume=body.resume_payload), config)
     else:
         if not body.message:
             raise HTTPException(status_code=422, detail="A message is required to start a turn")
@@ -59,19 +91,22 @@ def chat(
                 in {"regularization_confirmation", "regularization_preview_confirmation"}
                 for item in pending
             )
-            if wants_fresh_chat(body.message) or replace_preview:
-                graph.invoke(Command(resume={"approved": False}), config)
+            if replace_preview:
+                with timed("chat.workflow"):
+                    graph.invoke(Command(resume={"approved": False}), config)
             else:
                 return ChatResponse(
                     thread_id=body.thread_id,
                     response="Review the pending preview and choose Confirm or Cancel to continue.",
                     interrupts=pending,
                 )
-        result = graph.invoke(
-            {"employee_id": employee_id, "message": body.message},
-            config,
-        )
-    snapshot = graph.get_state(config)
+        with timed("chat.workflow"):
+            result = graph.invoke(
+                {"employee_id": employee_id, "message": body.message},
+                config,
+            )
+    with timed("chat.checkpoint.read_after"):
+        snapshot = graph.get_state(config)
     interrupts = [item.value for task in snapshot.tasks for item in task.interrupts]
     response = result.get("response")
     greeting = result.get("greeting", "")

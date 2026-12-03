@@ -5,6 +5,7 @@ from typing import Protocol
 import httpx
 
 from hr_ai.domain.errors import IntegrationError, RequestRejectedError
+from hr_ai.infrastructure.observability.timing import timed
 
 
 class ZohoTokenProvider(Protocol):
@@ -113,11 +114,12 @@ class ZohoPeopleClient:
         """Download a read-only file using the same signed-in employee token."""
         token = self.token_provider.get_access_token(employee_id)
         try:
-            response = self._client.get(
-                f"{self._people_url}{path}",
-                params=params,
-                headers={"Authorization": f"Zoho-oauthtoken {token}"},
-            )
+            with timed("zoho.people"):
+                response = self._client.get(
+                    f"{self._people_url}{path}",
+                    params=params,
+                    headers={"Authorization": f"Zoho-oauthtoken {token}"},
+                )
             response.raise_for_status()
             return response.content
         except httpx.HTTPStatusError as exc:
@@ -143,13 +145,14 @@ class ZohoPeopleClient:
     ) -> dict[str, object] | None:
         token = self.token_provider.get_access_token(employee_id)
         try:
-            response = self._client.request(
-                method,
-                f"{self._people_url}{path}",
-                params=params,
-                data=data,
-                headers={"Authorization": f"Zoho-oauthtoken {token}"},
-            )
+            with timed("zoho.people"):
+                response = self._client.request(
+                    method,
+                    f"{self._people_url}{path}",
+                    params=params,
+                    data=data,
+                    headers={"Authorization": f"Zoho-oauthtoken {token}"},
+                )
             response.raise_for_status()
             payload = response.json()
         except httpx.HTTPStatusError as exc:

@@ -119,6 +119,26 @@ def logout(
         oauth = get_container(request).oauth_login
         if oauth is not None:
             oauth.logout(session_id)
+    return _clear_session_cookie(request)
+
+
+@router.post("/auth/logout-everywhere", status_code=204)
+def logout_everywhere(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)] = None,
+) -> Response:
+    """Revoke all NexHR sessions belonging to the current OAuth session's employee."""
+    session_id = credentials.credentials if credentials else request.cookies.get("hr_ai_session")
+    if not session_id:
+        raise HTTPException(status_code=401, detail="Zoho sign-in is required")
+    try:
+        _oauth_login(request).logout_everywhere(session_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return _clear_session_cookie(request)
+
+
+def _clear_session_cookie(request: Request) -> Response:
     response = Response(status_code=204)
     response.delete_cookie(
         "hr_ai_session",

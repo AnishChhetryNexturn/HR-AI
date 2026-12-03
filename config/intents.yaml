@@ -211,7 +211,12 @@ intents:
       - explain medical leave
     exact_examples:
       - tell me about leave policies
+      - tell me about leave policy
       - tell me about the leave policy
+      - tell me about certification policy
+      - tell me about the certification policy
+      - what is our certification policy
+      - what is the certification policy
   policy_documents:
     examples:
       - policy documents

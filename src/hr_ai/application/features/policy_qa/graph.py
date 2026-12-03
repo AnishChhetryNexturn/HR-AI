@@ -95,6 +95,7 @@ class PolicyQAState(GraphState, total=False):
     draft: str
     verification_passed: bool
     citation_valid: bool
+    retried_answer: bool
     policy_catalog: list[PolicyDocument] | None
 
 
@@ -159,9 +160,16 @@ def build_graph(services: RuntimeServices) -> Any:
         template = (services.config_dir / "prompts" / "policy_answer.md").read_text(
             encoding="utf-8"
         )
+        retry_instruction = (
+            "\nThe previous draft failed verification. Give a shorter answer using only "
+            "explicit statements from the excerpts, with exact filename citations."
+            if state.get("retried_answer")
+            else ""
+        )
         draft = services.llm.generate(
             "answer",
-            f"{template}\nQUESTION: {state['message']}\nPOLICY_EXCERPTS:\n{evidence}",
+            f"{template}{retry_instruction}\nQUESTION: {state['message']}\n"
+            f"POLICY_EXCERPTS:\n{evidence}",
         )
         return {
             "draft": draft,
@@ -219,6 +227,8 @@ def build_graph(services: RuntimeServices) -> Any:
     graph.add_node("citation_check", check_citations)
     graph.add_node("return_answer", return_answer)
     graph.add_node("refuse", refuse)
+    graph.add_node("retry_answer", lambda _: {"retried_answer": True})
+    graph.add_edge("retry_answer", "generate")
     graph.add_edge(START, "retrieve")
     graph.add_edge("retrieve", "relevance_gate")
     graph.add_conditional_edges(
@@ -234,8 +244,10 @@ def build_graph(services: RuntimeServices) -> Any:
             "return_answer"
             if state.get("verification_passed") and state.get("citation_valid")
             else "refuse"
+            if state.get("retried_answer")
+            else "retry_answer"
         ),
-        {"return_answer": "return_answer", "refuse": "refuse"},
+        {"return_answer": "return_answer", "retry_answer": "retry_answer", "refuse": "refuse"},
     )
     graph.add_edge("return_answer", END)
     graph.add_edge("refuse", END)

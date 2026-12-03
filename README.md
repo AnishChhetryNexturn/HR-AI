@@ -317,8 +317,19 @@ organization for local testing:
    Conversational leave requests show chargeable dates and balance before
    requiring confirmation. Do not paste credentials or employee data into chat.
 
-The app keeps Zoho tokens and login sessions in process memory; users must sign
-in again after a restart. This is for local demos only, not public hosting.
+With `HR_AI_DATABASE_MODE=postgres`, Zoho sign-in stores encrypted access and
+refresh tokens in the `zoho_oauth_sessions` table. Set
+`HR_AI_ZOHO_TOKEN_ENCRYPTION_KEY` to a Fernet key and keep the same key across
+restarts and app instances. Generate a key locally with
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+Keep the key in your environment or secret manager. Changing it requires users
+to sign in again.
+
+Existing browser sessions remain valid across restarts until their configured
+expiry (eight hours by default) or logout. Logout deletes the current session
+row. Expired rows cannot authenticate and are deleted on subsequent sign-ins
+or when their session credential is presented. Memory mode stores sessions in
+process memory, so users sign in again after a restart.
 Profile updates, leave requests, and attendance regularization require explicit
 confirmation before writes to Zoho.
 
