@@ -13,7 +13,6 @@ from urllib.parse import urlencode
 import httpx
 
 from hr_ai.domain.ports.oauth_session_store import OAuthSessionStore, OAuthTokens
-from hr_ai.infrastructure.observability.timing import timed
 from hr_ai.infrastructure.persistence.memory_oauth_sessions import MemoryOAuthSessionStore
 
 _request_tokens: ContextVar[dict[tuple[object, str], OAuthTokens] | None] = ContextVar(
@@ -148,8 +147,7 @@ class ZohoPeopleOAuthAuthenticator:
         """Resolve an opaque app session to its verified Zoho employee ID."""
         if not credential:
             raise PermissionError("Zoho sign-in is required")
-        with timed("zoho.session.resolve"):
-            employee_id = self._session_store.resolve(credential, epoch_time())
+        employee_id = self._session_store.resolve(credential, epoch_time())
         if employee_id is None:
             raise PermissionError("Zoho session is invalid or expired")
         self.get_access_token(employee_id)
@@ -174,10 +172,7 @@ class ZohoPeopleOAuthAuthenticator:
         cached = cache.get(key) if cache is not None else None
         if cached is not None and (not refresh or cached.expires_at > now + 60):
             return cached
-        with timed("zoho.session.tokens"):
-            tokens = self._session_store.tokens(
-                employee_id, now, self._refresh if refresh else None
-            )
+        tokens = self._session_store.tokens(employee_id, now, self._refresh if refresh else None)
         if cache is not None:
             cache[key] = tokens
         return tokens

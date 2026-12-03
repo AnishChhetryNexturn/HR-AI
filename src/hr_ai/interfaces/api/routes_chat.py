@@ -6,8 +6,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langgraph.types import Command
 
 from hr_ai.application.chat_text import starts_new_regularization, wants_fresh_chat
-from hr_ai.application.features.welcome.tools import welcome_message
-from hr_ai.infrastructure.observability.timing import timed
+from hr_ai.application.features.welcome.tools import welcome_attendance, welcome_message
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import ChatRequest, ChatResponse, ChatThread
 
@@ -16,8 +15,7 @@ bearer = HTTPBearer(auto_error=False)
 
 
 def _owned_chat_snapshot(graph: Any, config: dict[str, Any], employee_id: str) -> Any:
-    with timed("chat.checkpoint.read_before"):
-        snapshot = graph.get_state(config)
+    snapshot = graph.get_state(config)
     thread_owner = snapshot.values.get("employee_id")
     if thread_owner is not None and thread_owner != employee_id:
         raise HTTPException(status_code=403, detail="This conversation belongs to another employee")
@@ -43,12 +41,15 @@ def restart_chat(
 def chat_welcome(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> dict[str, str]:
+) -> dict[str, str | dict[str, str] | None]:
     """Show the personalized welcome without adding a conversation turn."""
     container = get_container(request)
     employee_id = authenticate_employee(container, credentials, request)
     employee = container.employee_repo.get_employee(employee_id)
-    return {"response": welcome_message(container, employee.name)}
+    return {
+        "response": welcome_message(container, employee.name),
+        "attendance": welcome_attendance(container, employee_id),
+    }
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -59,8 +60,7 @@ def chat(
 ) -> ChatResponse:
     """Run or resume a graph invocation for the authenticated employee."""
     container = get_container(request)
-    with timed("chat.authentication"):
-        employee_id = authenticate_employee(container, credentials, request)
+    employee_id = authenticate_employee(container, credentials, request)
     graph = request.app.state.graph
     config = {"configurable": {"thread_id": body.thread_id}}
     snapshot = _owned_chat_snapshot(graph, config, employee_id)
@@ -79,8 +79,7 @@ def chat(
             )
         if not pending:
             raise HTTPException(status_code=409, detail="There is no pending confirmation.")
-        with timed("chat.workflow"):
-            result: dict[str, Any] = graph.invoke(Command(resume=body.resume_payload), config)
+        result: dict[str, Any] = graph.invoke(Command(resume=body.resume_payload), config)
     else:
         if not body.message:
             raise HTTPException(status_code=422, detail="A message is required to start a turn")
@@ -92,21 +91,18 @@ def chat(
                 for item in pending
             )
             if replace_preview:
-                with timed("chat.workflow"):
-                    graph.invoke(Command(resume={"approved": False}), config)
+                graph.invoke(Command(resume={"approved": False}), config)
             else:
                 return ChatResponse(
                     thread_id=body.thread_id,
                     response="Review the pending preview and choose Confirm or Cancel to continue.",
                     interrupts=pending,
                 )
-        with timed("chat.workflow"):
-            result = graph.invoke(
-                {"employee_id": employee_id, "message": body.message},
-                config,
-            )
-    with timed("chat.checkpoint.read_after"):
-        snapshot = graph.get_state(config)
+        result = graph.invoke(
+            {"employee_id": employee_id, "message": body.message},
+            config,
+        )
+    snapshot = graph.get_state(config)
     interrupts = [item.value for task in snapshot.tasks for item in task.interrupts]
     response = result.get("response")
     greeting = result.get("greeting", "")

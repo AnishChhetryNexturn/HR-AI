@@ -4,10 +4,12 @@ from typing import Any
 
 from langgraph.types import interrupt
 
-from hr_ai.application.chat_text import is_capability_question, mentions_optional_holiday
+from hr_ai.application.chat_text import is_capability_question
 from hr_ai.application.features.leave_request.tools import (
     _organization_today,
     build_structured_leave_draft,
+    normalize_leave_type,
+    parse_expected_leave_reply,
     parse_leave_date_mentions,
     parse_leave_draft,
     prepare_leave_request,
@@ -19,7 +21,38 @@ from hr_ai.application.runtime import RuntimeServices
 from hr_ai.application.structured_chat import LeaveApplication
 from hr_ai.domain.entities.audit import AuditEvent
 from hr_ai.domain.entities.leave import LeaveDay, LeaveRequest
-from hr_ai.domain.errors import ConflictError, LeaveOverlapError, NotFoundError
+from hr_ai.domain.errors import (
+    ConflictError,
+    IntegrationError,
+    NotFoundError,
+    ValidationError,
+)
+
+
+def _leave_provider_failure(stage: str, error: IntegrationError) -> dict[str, str]:
+    if stage == "prepare":
+        response = (
+            "Zoho People couldn't load your leave balance. "
+            "No leave was submitted. Try again or check the dates in Zoho People."
+        )
+    elif error.status_code in {400, 401, 403, 409, 422}:
+        response = (
+            "Zoho People rejected the leave submission or its verification. "
+            "Check the request in Zoho People before trying again."
+        )
+    else:
+        response = (
+            "I couldn't verify whether Zoho People saved the leave request. "
+            "Check your leave requests in Zoho People before trying again."
+        )
+    return {
+        "response": response,
+        "pending_action": "",
+        "pending_leave_message": "",
+        "awaiting_detail": "",
+        "structured_leave_draft": {},
+    }
+
 
 _CANCELLABLE_STATUSES = {
     "pending",
@@ -47,41 +80,36 @@ def build_graph(services: RuntimeServices) -> Any:
             if state.get("pending_action") == "leave_request"
             else {}
         )
+        awaiting = state.get("awaiting_detail", "")
+        reply = (
+            parse_expected_leave_reply(state["message"], awaiting, services)
+            if prior_message
+            else {}
+        )
         if operation.get("operation") == "leave.apply" or details:
             if operation.get("operation") == "leave.apply":
                 details = {**details, **operation}
+            if not details.get("dates"):
+                dates, invalid = parse_leave_date_mentions(combined_message, services)
+                if dates and not invalid and len(dates) <= 31:
+                    details = {**details, "dates": [day.isoformat() for day in dates]}
+            if reply:
+                details = {**details, **reply}
+            elif "leave_type" in details:
+                details = {
+                    **details,
+                    "leave_type": normalize_leave_type(details["leave_type"], services),
+                }
             structured = LeaveApplication.model_validate(details)
             draft = build_structured_leave_draft(structured, services)
         else:
+            if leave_type := reply.get("leave_type"):
+                combined_message += f" {_leave_name(services, str(leave_type))}"
             draft = parse_leave_draft(combined_message, services)
-        if (
-            draft.leave_type == "optional_holiday"
-            or mentions_optional_holiday(combined_message)
-            or mentions_optional_holiday(str(details.get("leave_type", "")))
-        ):
-            return {
-                "response": (
-                    "I don't support applying for **Optional Holiday** through chat right now."
-                ),
-                "pending_action": "",
-                "pending_leave_message": "",
-                "structured_leave_draft": {},
-            }
-        if (
-            details.get("leave_type")
-            and details["leave_type"] not in services.leave_rules.leave_categories
-        ):
-            return {
-                "response": "I don't support applying for that leave type through chat right now. "
-                + (draft.clarification or "Please choose a supported leave type."),
-                "pending_action": "leave_request",
-                "awaiting_detail": "leave_type",
-                "pending_leave_message": combined_message,
-                "structured_leave_draft": {
-                    key: value for key, value in details.items() if key != "leave_type"
-                },
-            }
         if draft.clarification:
+            clarification = draft.clarification
+            if services.settings.adapters.get("leave_repo") == "zoho_people":
+                clarification = clarification.partition(" Choose from ")[0]
             intro = (
                 "Yes, I can help you apply for leave. I'll ask you to confirm before submitting. "
                 if not prior_message and is_capability_question(state["message"])
@@ -92,7 +120,7 @@ def build_graph(services: RuntimeServices) -> Any:
                 intro += f"I read your requested date(s) as **{dates}**. "
             invalid_date = draft.clarification.startswith("I couldn't read")
             return {
-                "response": intro + draft.clarification,
+                "response": intro + clarification,
                 "pending_action": "" if invalid_date else "leave_request",
                 "awaiting_detail": "" if invalid_date else draft.awaiting,
                 "pending_leave_message": "" if invalid_date else combined_message,
@@ -100,19 +128,14 @@ def build_graph(services: RuntimeServices) -> Any:
             }
 
         try:
-            prepared, _balance, eligibility = prepare_leave_request(
+            prepared, balance = prepare_leave_request(
                 services,
                 state["employee_id"],
                 draft.leave_type or "",
                 draft.days,
             )
-        except LeaveOverlapError as exc:
-            return {
-                "response": str(exc),
-                "leave_conflict_ids": exc.request_ids,
-                "pending_action": "",
-                "pending_leave_message": "",
-            }
+        except IntegrationError as exc:
+            return _leave_provider_failure("prepare", exc)
         except (ConflictError, ValueError) as exc:
             return {
                 "response": str(exc),
@@ -120,21 +143,39 @@ def build_graph(services: RuntimeServices) -> Any:
                 "pending_leave_message": "",
             }
         except NotFoundError:
+            alternatives = []
+            for category in services.leave_rules.leave_categories:
+                if category == draft.leave_type:
+                    continue
+                try:
+                    services.leave_repo.get_balance(state["employee_id"], category)
+                except NotFoundError:
+                    continue
+                except (IntegrationError, RuntimeError):
+                    break
+                alternatives.append(_leave_name(services, category))
+            if not alternatives:
+                return {
+                    "response": "That leave type isn't available in your Zoho account.",
+                    "pending_action": "",
+                    "pending_leave_message": "",
+                    "structured_leave_draft": {},
+                }
             return {
-                "response": "I couldn't find that leave type in your Zoho People account. "
-                "Please check with your HR administrator.",
-                "pending_action": "",
-                "pending_leave_message": "",
-            }
-
-        if eligibility["eligible"] is not True:
-            return {
-                "response": (
-                    f"I can't submit this request: {eligibility['reason']} "
-                    f"You have {eligibility['available_days']:g} day(s) available."
-                ),
-                "pending_action": "",
-                "pending_leave_message": "",
+                "response": f"**{_leave_name(services, draft.leave_type or '')}** isn't available "
+                f"in your Zoho account. Which type should I use for the same dates? "
+                f"Choose from {', '.join(alternatives)}.",
+                "pending_action": "leave_request",
+                "awaiting_detail": "leave_type",
+                "pending_leave_message": combined_message,
+                "structured_leave_draft": {
+                    **details,
+                    "operation": "leave.apply",
+                    "leave_type": None,
+                    "dates": [day.leave_date.isoformat() for day in draft.days],
+                    "duration": draft.days[0].duration.value,
+                    "session": draft.days[0].session.value if draft.days[0].session else None,
+                },
             }
 
         expected_days = [_serialize_day(day) for day in prepared.days]
@@ -151,12 +192,7 @@ def build_graph(services: RuntimeServices) -> Any:
                 "start_date": prepared.start_date.isoformat(),
                 "end_date": prepared.end_date.isoformat(),
                 "requested_days": prepared.requested_days,
-                "available_days": eligibility["available_days"],
-                **(
-                    {"calendar_note": eligibility["calendar_note"]}
-                    if "calendar_note" in eligibility
-                    else {}
-                ),
+                "available_days": balance.available_days,
                 "days": expected_days,
             }
         )
@@ -172,7 +208,7 @@ def build_graph(services: RuntimeServices) -> Any:
         if not isinstance(confirmation, dict) or confirmation.get("expected_days") != expected_days:
             return {
                 "response": (
-                    "The leave calendar or request changed. Please review the dates and start "
+                    "The leave request changed. Please review the dates and start "
                     "the request again."
                 ),
                 "pending_action": "",
@@ -181,12 +217,19 @@ def build_graph(services: RuntimeServices) -> Any:
 
         try:
             submitted = submit_leave_request(services, prepared)
-        except ConflictError:
+        except ValidationError as exc:
             return {
-                "response": (
-                    "A leave request already exists for one or more of those dates. "
-                    "Check your leave requests before trying again."
-                ),
+                "response": str(exc),
+                "pending_action": "",
+                "pending_leave_message": "",
+                "awaiting_detail": "",
+                "structured_leave_draft": {},
+            }
+        except IntegrationError as exc:
+            return _leave_provider_failure("submit_or_verify", exc)
+        except ConflictError as exc:
+            return {
+                "response": str(exc),
                 "pending_action": "",
                 "pending_leave_message": "",
             }

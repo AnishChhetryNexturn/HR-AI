@@ -1,6 +1,7 @@
 from datetime import date
 from typing import Protocol
 
+from hr_ai.domain.entities.holiday import Holiday
 from hr_ai.domain.entities.leave import LeaveBalance, LeaveRequest
 
 
@@ -14,6 +15,10 @@ class LeaveRepository(Protocol):
     def get_request(self, employee_id: str, request_id: str) -> LeaveRequest: ...
 
     def get_holidays(self, employee_id: str, start_date: date, end_date: date) -> set[date]: ...
+
+    def list_holidays(
+        self, employee_id: str, start_date: date, end_date: date
+    ) -> list[Holiday]: ...
 
     def create_request(self, request: LeaveRequest) -> LeaveRequest: ...
 

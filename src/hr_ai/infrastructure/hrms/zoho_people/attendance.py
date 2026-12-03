@@ -1,5 +1,4 @@
 import json
-import logging
 from calendar import monthrange
 from datetime import date, datetime
 from itertools import product
@@ -21,8 +20,6 @@ from hr_ai.domain.entities.regularization import (
 )
 from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
-
-logger = logging.getLogger(__name__)
 
 
 class ZohoAttendanceRepository:
@@ -253,7 +250,6 @@ class ZohoAttendanceRepository:
         else:
             periods = ("Month",)
         selected_dates = {item.worked_date for item in corrections}
-        missing_dates = selected_dates.copy()
         details_for_submission: dict[str, object] | None = None
         # Zoho can return a different date range when it does not recognize the input format.
         # Zoho's form example uses month-first numeric dates.
@@ -271,15 +267,6 @@ class ZohoAttendanceRepository:
             )
             details = form.get("result")
             if str(form.get("status")) != "0" or not isinstance(details, dict):
-                logger.warning(
-                    "Zoho regularization form unavailable (period=%s, date_format=%s, "
-                    "status=%s, result_type=%s, has_response_envelope=%s)",
-                    period,
-                    date_format,
-                    form.get("status") if type(form.get("status")) is int else "non-integer",
-                    type(details).__name__,
-                    isinstance(form.get("response"), dict),
-                )
                 raise IntegrationError("Zoho did not return the regularization form.")
             details_for_submission = details
             days = details.get("dayList")
@@ -307,42 +294,7 @@ class ZohoAttendanceRepository:
             available_dates = offered_dates | detail_dates
             if selected_dates <= available_dates:
                 break
-            missing_dates = selected_dates - available_dates
-            logger.warning(
-                "Zoho regularization form date check (period=%s, start=%s, end=%s, "
-                "date_format=%s, day_list_type=%s, day_list_count=%s, parsed_count=%s, "
-                "matched_count=%s, missing_dates_have_detail_rows=%s, "
-                "missing_dates_in_month_first_list=%s, bounds_echoed=%s, "
-                "first_offered_date=%s, last_offered_date=%s)",
-                period,
-                start,
-                end,
-                date_format,
-                type(days).__name__,
-                len(days) if isinstance(days, list) else None,
-                len(offered_dates),
-                len(selected_dates & offered_dates),
-                sum(
-                    any(
-                        isinstance(details.get(day.strftime(fmt)), dict)
-                        for fmt in (date_format, "%Y-%m-%d", "%d-%b-%Y", "%m-%d-%Y")
-                    )
-                    for day in missing_dates
-                ),
-                sum(day.strftime("%m-%d-%Y") in days for day in missing_dates)
-                if isinstance(days, list)
-                else None,
-                all(details.get(key) == value for key, value in params.items()),
-                min(offered_dates, default=None),
-                max(offered_dates, default=None),
-            )
         else:
-            dates = ", ".join(day.isoformat() for day in sorted(missing_dates))
-            logger.warning(
-                "Zoho regularization availability lookup omitted requested dates; "
-                "attempting submission for Zoho-side validation (dates=%s)",
-                dates,
-            )
             date_format = self._regularization_date_format
             params = {
                 "startDate": start.strftime(date_format),

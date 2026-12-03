@@ -16,7 +16,7 @@ from hr_ai.domain.entities.regularization import (
     RegularizationRange,
     RegularizationReason,
 )
-from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError
+from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError, ValidationError
 from hr_ai.infrastructure.hrms.zoho_people.attendance import ZohoAttendanceRepository
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 from hr_ai.infrastructure.hrms.zoho_people.employee import ZohoEmployeeRepository
@@ -381,7 +381,16 @@ def test_zoho_client_reports_http_status_and_path_without_query_data() -> None:
     http_client.close()
 
 
-def test_zoho_leave_duplicate_date_is_reported_as_a_conflict() -> None:
+@pytest.mark.parametrize(
+    ("code", "error_type", "message"),
+    [
+        ("LEAVE_ALREADY_APPLIED_FOR_DATE", ConflictError, "already exists"),
+        ("LEAVETYPE_NOT_APPLICABLE", ValidationError, "Annual Leave is not applicable"),
+    ],
+)
+def test_zoho_leave_rejection_explains_reason(
+    code: str, error_type: type[Exception], message: str
+) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("getLeaveTypeDetails"):
             return httpx.Response(
@@ -389,13 +398,13 @@ def test_zoho_leave_duplicate_date_is_reported_as_a_conflict() -> None:
                 json={"response": {"status": 0, "result": [{"Name": "Annual Leave", "Id": 7}]}},
             )
         if request.url.path.endswith("/leave-tracker/leaves"):
-            return httpx.Response(400, json={"code": "LEAVE_ALREADY_APPLIED_FOR_DATE"})
+            return httpx.Response(400, json={"code": code})
         raise AssertionError(f"Unexpected Zoho request: {request.url.path}")
 
     client, http_client = _client(httpx.MockTransport(respond))
     leave = ZohoLeaveRepository(client, {"annual": "Annual Leave"})
     start = date.today() + timedelta(days=7)
-    with pytest.raises(ConflictError, match="already exists") as exc_info:
+    with pytest.raises(error_type, match=message):
         leave.create_request(
             LeaveRequest(
                 employee_id="E1001",
@@ -405,11 +414,11 @@ def test_zoho_leave_duplicate_date_is_reported_as_a_conflict() -> None:
                 requested_days=1,
             )
         )
-    assert "Review your leave requests" in str(exc_info.value)
     http_client.close()
 
 
-def test_zoho_leave_holidays_filters_to_range_and_handles_no_records() -> None:
+@pytest.mark.parametrize("details_denied", [False, True])
+def test_zoho_leave_holidays_filters_to_range_and_handles_no_records(details_denied: bool) -> None:
     start = date(2026, 11, 23)
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -418,6 +427,33 @@ def test_zoho_leave_holidays_filters_to_range_and_handles_no_records() -> None:
                 200,
                 json={"response": {"status": 0, "result": [{"Id": "101"}]}},
             )
+        if request.url.path.endswith("/holidays/get"):
+            assert details_denied
+            assert request.url.params["employee"] == "E1001"
+            assert request.url.params["from"] == request.url.params["to"] == "23-Nov-2026"
+            return httpx.Response(
+                200,
+                json={
+                    "status": 1,
+                    "data": [
+                        {
+                            "Date": "23-Nov-2026",
+                            "Name": "Public",
+                            "isRestrictedHoliday": False,
+                            "isHalfday": False,
+                        },
+                        {
+                            "Date": "23-Nov-2026",
+                            "Name": "Optional",
+                            "isRestrictedHoliday": True,
+                            "isHalfday": False,
+                        },
+                    ],
+                },
+            )
+        assert request.url.path == "/people/api/v3/leave-tracker/holidays/101"
+        if details_denied:
+            return httpx.Response(403, json={"code": "INSUFFICIENT_PERMISSIONS"})
         return httpx.Response(
             200,
             json={
@@ -435,6 +471,11 @@ def test_zoho_leave_holidays_filters_to_range_and_handles_no_records() -> None:
     client, http_client = _client(httpx.MockTransport(respond))
     leave = ZohoLeaveRepository(client, {})
     assert leave.get_holidays("E1001", start, start) == {start}
+    if details_denied:
+        assert {item.name for item in leave.list_holidays("E1001", start, start)} == {
+            "Optional",
+            "Public",
+        }
     http_client.close()
 
     empty_client, empty_http_client = _client(

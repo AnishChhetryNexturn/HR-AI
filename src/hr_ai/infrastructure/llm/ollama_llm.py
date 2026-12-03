@@ -4,8 +4,6 @@ from collections.abc import Mapping
 
 import httpx
 
-from hr_ai.infrastructure.observability.timing import timed
-
 
 class OllamaLLM:
     """Generate role-specific text through a locally hosted Ollama server."""
@@ -34,16 +32,15 @@ class OllamaLLM:
             raise ValueError(f"No Ollama model configured for role {role!r}") from exc
 
         try:
-            with timed(f"model.ollama.{role}"):
-                response = self._client.post(
-                    f"{self._base_url}/api/generate",
-                    json={
-                        "model": model,
-                        "prompt": prompt,
-                        "stream": False,
-                        "options": {"temperature": 0},
-                    },
-                )
+            response = self._client.post(
+                f"{self._base_url}/api/generate",
+                json={
+                    "model": model,
+                    "prompt": prompt,
+                    "stream": False,
+                    "options": {"temperature": 0},
+                },
+            )
             response.raise_for_status()
             payload = response.json()
         except httpx.HTTPError as exc:

@@ -36,7 +36,9 @@ def prepare_correction(
     day = punch.worked_date
     if day > now.date():
         raise ValueError("Select today or a past worked date.")
-    entries = _get_entries(repository, employee_id, day, day)
+    entries = (
+        _get_entries(repository, employee_id, day, day) if punch.check_out_time is None else []
+    )
     return _resolve_correction(punch, entries, now)
 
 
@@ -58,11 +60,13 @@ def prepare_range(
     if any(day > now.date() for day in dates):
         raise ValueError("Select today or a past worked date.")
     entries_by_date: dict[date, list[AttendanceEntry]] = {}
-    start, end = min(dates), max(dates)
-    for entry in _get_entries(repository, employee_id, start, end):
-        if not start <= entry.attendance_date <= end:
-            raise IntegrationError("Zoho returned attendance outside the requested dates.")
-        entries_by_date.setdefault(entry.attendance_date, []).append(entry)
+    inferred_dates = [punch.worked_date for punch in punches if punch.check_out_time is None]
+    if inferred_dates:
+        start, end = min(inferred_dates), max(inferred_dates)
+        for entry in _get_entries(repository, employee_id, start, end):
+            if not start <= entry.attendance_date <= end:
+                raise IntegrationError("Zoho returned attendance outside the requested dates.")
+            entries_by_date.setdefault(entry.attendance_date, []).append(entry)
     corrections = []
     for punch in sorted(punches, key=lambda item: item.worked_date):
         try:
@@ -90,8 +94,6 @@ def _resolve_correction(
     for value in (punch.missing_time, punch.check_out_time):
         if value is not None and (value.tzinfo is not None or value.second or value.microsecond):
             raise ValueError("Enter local punch times to the nearest minute.")
-    if len(entries) > 1 or any(entry.attendance_date != day for entry in entries):
-        raise ConflictError("Multiple or unexpected attendance entries exist for this date.")
 
     def local_time(value: datetime | None) -> time | None:
         if value is None:
@@ -101,24 +103,20 @@ def _resolve_correction(
             raise ConflictError("Overnight attendance must be regularized in Zoho People.")
         return local.time().replace(second=0, microsecond=0)
 
-    check_in = local_time(entries[0].check_in) if entries else None
-    check_out = local_time(entries[0].check_out) if entries else None
-    missing_in = punch.reason == RegularizationReason.FORGOT_CHECK_IN
-    if check_in is None and check_out is None:
-        if not missing_in or punch.check_out_time is None:
-            raise ValueError(
-                "No punches are recorded. Select Forgot to check-in and enter both times."
-            )
+    if punch.check_out_time is not None:
         check_in, check_out = punch.missing_time, punch.check_out_time
-    elif punch.check_out_time is not None:
-        raise ValueError("Leave the extra check-out time blank when a punch is already recorded.")
-    elif missing_in and check_in is None:
-        check_in = punch.missing_time
-    elif not missing_in and check_out is None:
-        check_out = punch.missing_time
     else:
-        raise ConflictError("Recorded punches do not match the selected missing-punch reason.")
-    assert check_in is not None and check_out is not None
+        if len(entries) > 1 or any(entry.attendance_date != day for entry in entries):
+            raise ConflictError("Multiple attendance entries exist. Enter both corrected times.")
+        entry = entries[0] if entries else None
+        if punch.reason == RegularizationReason.FORGOT_CHECK_IN:
+            check_in = punch.missing_time
+            check_out = local_time(entry.check_out) if entry else None
+        else:
+            check_in = local_time(entry.check_in) if entry else None
+            check_out = punch.missing_time
+        if check_in is None or check_out is None:
+            raise ValueError("Enter both check-in and check-out times to preview this correction.")
     if check_out <= check_in:
         raise ValueError("Check-out must be after check-in on the worked date.")
     if day == now.date() and check_out > now.time():

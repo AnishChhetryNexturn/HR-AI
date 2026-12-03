@@ -9,7 +9,7 @@ from hr_ai.container import build_container
 from hr_ai.domain.entities.attendance import AttendanceEntry
 from hr_ai.domain.entities.leave import LeaveRequest
 from hr_ai.domain.entities.regularization import RegularizationRequest
-from hr_ai.domain.errors import ConflictError, IntegrationError
+from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError
 from hr_ai.infrastructure.auth.mock_oauth_login import MockOAuthLogin
 from hr_ai.infrastructure.llm.fake_llm import FakeLLM
 from hr_ai.interfaces.api.main import create_app
@@ -125,8 +125,9 @@ def test_restart_deletes_owned_chat_checkpoints(typed: bool) -> None:
 
 def test_browser_oauth_routes_validate_state_and_manage_http_only_cookies() -> None:
     container = build_container()
+    container.settings.zoho["home_url"] = "http://localhost:3000"
     container.oauth_login = MockOAuthLogin()
-    client = TestClient(create_app(container))
+    client = TestClient(create_app(container), base_url="http://localhost:3000")
 
     login = client.get("/auth/login", follow_redirects=False)
     assert login.status_code == 303
@@ -134,19 +135,19 @@ def test_browser_oauth_routes_validate_state_and_manage_http_only_cookies() -> N
     assert "httponly" in login.headers["set-cookie"].lower()
 
     invalid_callback = client.get(
-        "/auth/callback",
+        "http://localhost:8000/auth/zoho/callback",
         params={"code": "grant-code", "state": "not-the-cookie-state"},
         follow_redirects=False,
     )
     assert invalid_callback.status_code == 400
 
     callback = client.get(
-        "/auth/callback",
+        "http://localhost:8000/auth/zoho/callback",
         params={"code": "grant-code", "state": state},
         follow_redirects=False,
     )
     assert callback.status_code == 303
-    assert callback.headers["location"] == "/"
+    assert callback.headers["location"] == "http://localhost:3000"
     assert "hr_ai_session=" in callback.headers["set-cookie"]
     assert "httponly" in callback.headers["set-cookie"].lower()
 
@@ -267,6 +268,27 @@ def test_demo_hr_read_apis() -> None:
     assert attendance.json()["present_days"] == 21
 
 
+def test_leave_balances_skip_unavailable_leave_types() -> None:
+    container = build_container()
+    repository = container.leave_repo
+
+    def balance(employee_id: str, leave_type: str):
+        if leave_type == "personal":
+            raise NotFoundError("This leave type is unavailable")
+        return repository.get_balance(employee_id, leave_type)
+
+    with TestClient(create_app(replace(container, leave_repo=Mock(get_balance=balance)))) as client:
+        response = client.get("/leave/balances")
+        assert response.status_code == 200
+        assert {item["leave_type"] for item in response.json()} == {
+            "annual",
+            "bereavement",
+            "compensatory_off",
+            "optional_holiday",
+        }
+        assert client.get("/leave/balance/personal").status_code == 404
+
+
 def test_policy_file_inventory_returns_supported_metadata(zoho_policy_catalog) -> None:
     client = TestClient(create_app(zoho_policy_catalog(build_container())))
 
@@ -306,7 +328,7 @@ def test_confirmed_policy_sync_imports_only_selected_files(zoho_policy_catalog) 
 def test_employee_can_submit_confirmed_leave_from_the_web_api() -> None:
     container = build_container()
     client = TestClient(create_app(container))
-    start = date.today() + timedelta(days=7)
+    start = date.today() + timedelta(days=1)
     while start.weekday() >= 5:
         start += timedelta(days=1)
     leave = {
@@ -325,14 +347,14 @@ def test_employee_can_submit_confirmed_leave_from_the_web_api() -> None:
         "end_date": (start + timedelta(days=30)).isoformat(),
         "confirmed": True,
     }
-    assert client.post("/leave/requests", json=over_balance).status_code == 422
+    assert client.post("/leave/requests", json=over_balance).status_code == 201
 
     leave["confirmed"] = True
     response = client.post("/leave/requests", json=leave)
     assert response.status_code == 201
     assert response.json()["leave_type"] == "annual"
     assert response.json()["requested_days"] == 1
-    assert len(container.leave_repo.get_requests("E1001")) == 2
+    assert len(container.leave_repo.get_requests("E1001")) == 3
 
 
 def test_duplicate_zoho_leave_is_returned_as_conflict() -> None:
@@ -362,7 +384,7 @@ def test_duplicate_zoho_leave_is_returned_as_conflict() -> None:
     assert "already exists" in response.json()["detail"]
 
 
-def test_leave_preview_and_status_include_chargeable_half_days() -> None:
+def test_leave_preview_and_status_keep_requested_days() -> None:
     container = build_container()
     client = TestClient(create_app(container))
     today = date.today()
@@ -396,11 +418,11 @@ def test_leave_preview_and_status_include_chargeable_half_days() -> None:
 
     assert preview.status_code == 200
     preview_body = preview.json()
-    assert preview_body["requested_days"] == 1.5
-    assert "Excluded from this request" in preview_body["calendar_note"]
-    assert "(Monday, holiday)" in preview_body["calendar_note"]
+    assert preview_body["requested_days"] == 2.5
+    container.leave_repo.get_holidays.assert_not_called()
     assert [day["leave_date"] for day in preview_body["days"]] == [
         friday.isoformat(),
+        (friday + timedelta(days=3)).isoformat(),
         tuesday.isoformat(),
     ]
 
@@ -409,14 +431,14 @@ def test_leave_preview_and_status_include_chargeable_half_days() -> None:
         json={**request, "expected_days": preview_body["days"], "confirmed": True},
     )
     assert submitted.status_code == 201
-    assert submitted.json()["requested_days"] == 1.5
+    assert submitted.json()["requested_days"] == 2.5
     status = client.get(f"/leave/requests/{submitted.json()['request_id']}")
     assert status.status_code == 200
     assert status.json()["status"] == "SUBMITTED"
     assert status.json()["days"] == preview_body["days"]
 
 
-def test_leave_submission_requires_reconfirmation_when_holiday_calendar_changes() -> None:
+def test_leave_submission_requires_reconfirmation_when_selected_dates_change() -> None:
     container = build_container()
     today = date.today()
     monday = today + timedelta(days=(7 - today.weekday()) % 7)
@@ -425,7 +447,6 @@ def test_leave_submission_requires_reconfirmation_when_holiday_calendar_changes(
     if (monday - today).days < 7:
         monday += timedelta(days=7)
     tuesday, wednesday = monday + timedelta(days=1), monday + timedelta(days=2)
-    container.leave_repo.get_holidays = Mock(side_effect=[{tuesday}, set()])
     client = TestClient(create_app(container))
     request = {
         "leave_type": "annual",
@@ -442,14 +463,15 @@ def test_leave_submission_requires_reconfirmation_when_holiday_calendar_changes(
     assert preview.status_code == 200
     assert [day["leave_date"] for day in preview.json()["days"]] == [
         monday.isoformat(),
+        tuesday.isoformat(),
         wednesday.isoformat(),
     ]
     submitted = client.post(
         "/leave/requests",
-        json={**request, "expected_days": preview.json()["days"], "confirmed": True},
+        json={**request, "expected_days": preview.json()["days"][:2], "confirmed": True},
     )
     assert submitted.status_code == 409
-    assert "calendar changed" in submitted.json()["detail"]
+    assert "dates changed" in submitted.json()["detail"]
 
 
 def test_attendance_read_routes_remain_available_with_punch_writes_disabled() -> None:
@@ -501,6 +523,48 @@ def test_regularization_preview_and_confirm_require_unchanged_attendance() -> No
         employee_id, corrections = repository.submit_regularization.call_args.args
         assert employee_id == "E1001"
         assert corrections[0].check_in == time(10)
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_regularization_can_correct_already_recorded_punches(both: bool) -> None:
+    day = date(2025, 1, 2)
+    repository = Mock()
+    repository.get_entries.return_value = [
+        AttendanceEntry(
+            employee_id="E1001",
+            attendance_date=day,
+            check_in=datetime.combine(day, time(9)),
+            check_out=datetime.combine(day, time(16)),
+        )
+    ]
+    expected_in = time(10) if both else time(9)
+    repository.submit_regularization = Mock(
+        return_value=RegularizationRequest(
+            request_id="123",
+            status="Waiting for approval",
+            corrections={day: (expected_in, time(17))},
+        )
+    )
+    punch = {
+        "worked_date": day.isoformat(),
+        "reason": "Forgot to check-out",
+        "missing_time": "10:00" if both else "17:00",
+        **({"check_out_time": "17:00"} if both else {}),
+    }
+    container = replace(build_container(), attendance_repo=repository)
+    with TestClient(create_app(container)) as client:
+        preview = client.post("/attendance/regularization/preview", json=punch)
+        assert preview.status_code == 200
+        expected = preview.json()
+        response = client.post(
+            "/attendance/regularization",
+            json={"punch": punch, "expected": expected, "confirmed": True},
+        )
+        assert response.status_code == 201
+    correction = repository.submit_regularization.call_args.args[1][0]
+    assert (correction.check_in, correction.check_out) == (expected_in, time(17))
+    if both:
+        repository.get_entries.assert_not_called()
 
 
 def test_regularization_range_previews_selected_days_and_submits_one_request() -> None:
@@ -783,16 +847,29 @@ def test_profile_update_answers_with_only_zoho_mapped_editable_fields() -> None:
     container.settings.adapters["employee_repo"] = "zoho_people"
     container.settings.zoho["profile_update_fields"] = {"phone": "Mobile", "email": "Email"}
     container.settings.adapters["llm_provider"] = "gemini"
-    model = FakeLLM({"router": '{"operation":"profile.read"}'})
+    model = FakeLLM()
     container.llm = model
     employee = container.employee_repo.get_employee("E1001")
     with TestClient(create_app(container)) as client:
         thread = {"thread_id": "profile-update-permissions"}
-        for message, denied in (
-            ("what all details can you update on my profile", False),
-            ("Could you update my address to 12 Oak Lane?", True),
-            ("Change work email to new@example.test", True),
+        for message, fields, denied in (
+            (
+                "what all details can you update on my profile",
+                '{"operation":"profile.editable_fields"}',
+                False,
+            ),
+            (
+                "Could you update my address to 12 Oak Lane?",
+                '{"operation":"profile.update","field":"address","value":"12 Oak Lane"}',
+                True,
+            ),
+            (
+                "Change work email to new@example.test",
+                '{"operation":"profile.update","field":"work email","value":"new@example.test"}',
+                True,
+            ),
         ):
+            model.scripted["router"] = fields
             reply = client.post("/chat", json={**thread, "message": message}).json()
             assert reply["intent"] == "profile_update"
             assert ("don't have permission" in reply["response"]) is denied
@@ -800,7 +877,7 @@ def test_profile_update_answers_with_only_zoho_mapped_editable_fields() -> None:
             assert "**permanent address**" not in reply["response"]
             assert employee.email not in reply["response"]
             assert not reply["interrupts"]
-    assert not model.calls
+    assert len(model.calls) == 3
     assert container.employee_repo.get_employee("E1001") == employee
 
 
@@ -808,7 +885,7 @@ def test_chat_profile_lookup_uses_signed_in_employee_and_gemini_field() -> None:
     container = build_container()
     employee = container.employee_repo.get_employee("E1001")
     container.settings.adapters["llm_provider"] = "gemini"
-    model = FakeLLM({"router": '{"operation":"profile.read","field":"department"}'})
+    model = FakeLLM({"router": '{"operation":"profile.read"}'})
     container.llm = model
     with TestClient(create_app(container)) as client:
         thread = {"thread_id": "profile-lookup"}
@@ -819,7 +896,8 @@ def test_chat_profile_lookup_uses_signed_in_employee_and_gemini_field() -> None:
         assert employee.name in result["response"]
         assert employee.email in result["response"]
         assert not result["interrupts"]
-        assert not model.calls
+        assert len(model.calls) == 1
+        model.scripted["router"] = '{"operation":"profile.read","field":"department"}'
 
         result = client.post(
             "/chat", json={**thread, "message": "Which team am I assigned to?"}
@@ -832,7 +910,7 @@ def test_chat_profile_lookup_uses_signed_in_employee_and_gemini_field() -> None:
         assert container.employee_repo.get_employee("E1001") == employee
 
 
-def test_configured_chat_prompts_route_directly_even_with_gemini_enabled() -> None:
+def test_configured_chat_prompts_fall_back_after_gemini_abstains() -> None:
     container = build_container()
     container.settings.adapters["llm_provider"] = "gemini"
     model = FakeLLM({"router": '{"operation":"out_of_scope"}'})
@@ -856,7 +934,7 @@ def test_configured_chat_prompts_route_directly_even_with_gemini_enabled() -> No
                 assert "leave type" in result["response"]
                 assert "date" in result["response"]
                 assert not result["interrupts"]
-    assert not model.calls
+    assert len(model.calls) == 8
 
 
 def test_greeting_keeps_hr_request_and_confirmation_flow() -> None:
@@ -878,9 +956,27 @@ def test_greeting_keeps_hr_request_and_confirmation_flow() -> None:
 
 
 def test_empty_chat_welcome_matches_greeting_reply() -> None:
-    with TestClient(create_app(build_container())) as client:
+    container = build_container()
+
+    def entries(employee_id, day, end):
+        assert employee_id == "E1001"
+        assert day == end
+        return [
+            AttendanceEntry(
+                employee_id=employee_id,
+                attendance_date=day,
+                check_in=datetime.combine(day, time(9)),
+                check_out=datetime.combine(day, time(17, 30)),
+            )
+        ]
+
+    with TestClient(
+        create_app(replace(container, attendance_repo=Mock(get_entries=entries)))
+    ) as client:
         welcome = client.get("/chat/welcome")
         assert welcome.status_code == 200
+        assert welcome.json()["attendance"]["check_in"] == "09:00"
+        assert welcome.json()["attendance"]["check_out"] == "17:30"
         response = client.post("/chat", json={"thread_id": "empty-chat-welcome", "message": "Hi"})
         assert response.status_code == 200
         assert welcome.json()["response"] == response.json()["response"]
@@ -982,6 +1078,7 @@ def test_chat_routes_absence_lookup_and_offers_only_absent_dates_for_regularizat
         assert "marked **2**" in result["response"]
         assert "2025-01-06, 2025-01-09" in result["response"]
         assert len(model.calls) == 5
+        model.scripted["router"] = '{"operation":"regularization.from_absences"}'
         result = client.post("/chat", json={**thread, "message": "Apply for regularization"}).json()
         assert result["interrupts"][0]["absent_dates"] == ["2025-01-06", "2025-01-09"]
     repository.get_absent_dates.assert_called_with("E1001", date(2025, 1, 6), date(2025, 1, 12))
@@ -1072,52 +1169,38 @@ def test_request_status_follow_ups_stay_with_the_current_service() -> None:
     leave.create_request.assert_not_called()
 
 
-def test_leave_overlap_reports_existing_request_before_confirmation() -> None:
+def test_leave_chat_explains_zoho_rejection_after_confirmation() -> None:
     container = build_container()
-    day = date.today() + timedelta(days=7)
-    while day.weekday() >= 5:
-        day += timedelta(days=1)
-    container.leave_repo.get_requests = Mock(
-        return_value=[
-            LeaveRequest(
-                employee_id="E1001",
-                leave_type="personal",
-                start_date=day,
-                end_date=day,
-                requested_days=1,
-                status="APPROVED",
-                request_id="existing-123",
-            )
-        ]
-    )
-    container.leave_repo.create_request = Mock()
-    existing = container.leave_repo.get_requests("E1001")[0]
-    container.leave_repo.get_request = Mock(return_value=existing)
-
-    with TestClient(create_app(container)) as client:
-        response = client.post(
-            "/leave/requests/preview",
-            json={
-                "leave_type": "annual",
-                "start_date": day.isoformat(),
-                "end_date": day.isoformat(),
-            },
+    container.leave_repo.get_requests = Mock(side_effect=AssertionError("No local overlap check"))
+    container.leave_repo.create_request = Mock(
+        side_effect=IntegrationError(
+            "Zoho declined the request", provider_code="INSUFFICIENT_BALANCE", status_code=400
         )
-        thread = {"thread_id": "leave-overlap-status"}
-        conflict = client.post(
+    )
+    container.llm = FakeLLM({"answer": "Zoho reported INSUFFICIENT_BALANCE for this request."})
+    day = date.today() + timedelta(days=1)
+    thread = {"thread_id": "leave-zoho-rejection"}
+    with TestClient(create_app(container)) as client:
+        preview = client.post(
             "/chat", json={**thread, "message": f"Apply for annual leave on {day.isoformat()}"}
         ).json()
-        assert "existing-123" in conflict["response"]
-        assert conflict["interrupts"] == []
-        for message in ("ok tell me the status of this request", "existing-123"):
-            lookup = client.post("/chat", json={**thread, "message": message}).json()
-            assert lookup["response"] == "Leave request **existing-123** is currently **APPROVED**."
-            assert lookup["interrupts"] == []
-        container.leave_repo.get_request.assert_called_with("E1001", "existing-123")
-    assert response.status_code == 409
-    assert day.isoformat() in response.json()["detail"]
-    assert "Approved, request existing-123" in response.json()["detail"]
-    container.leave_repo.create_request.assert_not_called()
+        confirmation = preview["interrupts"][0]
+        assert confirmation["kind"] == "leave_request_confirmation"
+        container.leave_repo.create_request.assert_not_called()
+        response = client.post(
+            "/chat",
+            json={
+                **thread,
+                "resume_payload": {"approved": True, "expected_days": confirmation["days"]},
+            },
+        ).json()
+        assert "Zoho reported INSUFFICIENT_BALANCE" in response["response"]
+        assert not response["interrupts"]
+        assert any(
+            role == "answer" and "INSUFFICIENT_BALANCE" in prompt
+            for role, prompt in container.llm.calls
+        )
+    container.leave_repo.create_request.assert_called_once()
 
 
 def test_both_missing_punches_keeps_the_regularization_date() -> None:
@@ -1148,7 +1231,7 @@ def test_both_missing_punches_keeps_the_regularization_date() -> None:
         assert preview["kind"] == "regularization_preview_confirmation"
         assert preview["expected"]["check_in"] == "09:00:00"
         assert preview["expected"]["check_out"] == "17:00:00"
-    assert len(model.calls) == 1
+    assert len(model.calls) == 4
     repository.submit_regularization.assert_not_called()
 
 
@@ -1243,7 +1326,7 @@ def test_missed_checkout_preserves_time_when_checkin_is_also_missing() -> None:
         assert "choose Confirm or Cancel" in interrupted["response"]
         assert interrupted["interrupts"] == [preview]
         reset = client.post("/chat", json={**thread, "message": "no let start fresh"}).json()
-        assert "cleared the chat context" in reset["response"]
+        assert "deleted this conversation" in reset["response"]
         assert not reset["interrupts"]
         stale = client.post(
             "/chat",

@@ -1,4 +1,3 @@
-import logging
 from typing import Any
 
 from langgraph.types import interrupt
@@ -29,8 +28,6 @@ from hr_ai.domain.services.profile_address import (
     ADDRESS_FIELDS,
     parse_profile_address,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def build_graph(services: RuntimeServices) -> Any:
@@ -155,13 +152,6 @@ def build_graph(services: RuntimeServices) -> Any:
         except (IntegrationError, NotFoundError, RuntimeError, ValueError) as exc:
             status = getattr(exc, "status_code", None)
             code = getattr(exc, "provider_code", None)
-            logger.warning(
-                "Profile update failed (field=%s, error=%s, status=%s, provider_code=%s)",
-                field,
-                type(exc).__name__,
-                status,
-                code,
-            )
             if status == 403 or code in {"7037", "7039", "7040", "7031", "SECURITY_ERROR"}:
                 response = (
                     f"Your Zoho People account doesn't have permission to update "

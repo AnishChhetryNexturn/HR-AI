@@ -101,6 +101,11 @@ intents:
       - forgot to check out
       - i missed my check in
       - i missed my check out
+  holidays:
+    examples:
+      - list upcoming holidays
+      - what are my optional holidays
+      - show the holiday calendar
   attendance_status:
     examples:
       - am I currently checked in or checked out
@@ -238,6 +243,8 @@ intents:
       - list available files
       - list available policy files
       - show me the available policy files
+  other_employee:
+    examples: []
   out_of_scope:
     examples:
       - unrelated question

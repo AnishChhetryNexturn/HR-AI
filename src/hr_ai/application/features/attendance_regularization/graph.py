@@ -67,6 +67,8 @@ def build_graph(services: RuntimeServices) -> Any:
         absent_dates = (
             state.get("absent_dates", []) if (operation == "regularization.from_absences") else []
         )
+        if operation == "regularization.from_absences" and not absent_dates:
+            return {"response": "Ask me to check your absences first so I can prefill those dates."}
         if absent_dates:
             first, last = (date.fromisoformat(day) for day in (absent_dates[0], absent_dates[-1]))
             if (last - first).days >= 31:

@@ -8,6 +8,7 @@ from hr_ai.application.chat_text import (
     mentions_optional_holiday,
     requests_regularization_cancellation,
     starts_new_regularization,
+    targets_another_employee,
     wants_fresh_chat,
     without_acknowledgment,
 )
@@ -37,6 +38,11 @@ from hr_ai.application.runtime import RuntimeServices
 from hr_ai.application.structured_chat import OPERATIONS, interpret_request
 from hr_ai.domain.services.profile_address import ADDRESS_FIELDS
 
+_OTHER_EMPLOYEE_RESPONSE = (
+    "Viewing or changing another employee's details or submitting requests on their behalf "
+    "is not permitted. I can help with your own records and requests."
+)
+
 
 def route_intent(
     state: GraphState,
@@ -61,6 +67,8 @@ def route_intent(
         "pending_regularization": {},
         "structured_leave_draft": {},
     }
+    if targets_another_employee(message):
+        return {**cleared_draft, "intent": "out_of_scope", "response": _OTHER_EMPLOYEE_RESPONSE}
     if wants_fresh_chat(message):
         return {
             **cleared_draft,
@@ -80,12 +88,74 @@ def route_intent(
         pending = ""
     normalized = _normalize(message)
     if (
+        services.settings.adapters.get("llm_provider") in {"gemini", "ollama"}
+        and normalized not in {"cancel", "never mind"}
+        and not requests_regularization_cancellation(message)
+    ):
+        recent_turns = state.get("conversation", [])
+        limit = services.settings.conversation_history_limit
+        awaiting = "" if new_regularization else state.get("awaiting_detail", "")
+        decision = interpret_request(
+            services,
+            message,
+            current_attendance_time(services).date(),
+            set(allowed_intents),
+            {
+                "pending_workflow": pending,
+                "awaiting_detail": awaiting,
+                "pending_profile_field": awaiting if pending == "profile_update" else "",
+                "leave_draft": state.get("structured_leave_draft", {})
+                if pending == "leave_request"
+                else {},
+                "leave_draft_message": state.get("pending_leave_message", "")
+                if pending == "leave_request"
+                else "",
+                "regularization_draft": state.get("pending_regularization", {})
+                if pending == "attendance_regularization"
+                else {},
+                "last_request_service": state.get("last_submitted_request", {}).get("service"),
+                "has_absent_dates": bool(state.get("absent_dates")),
+                "recent_history": recent_turns[-limit:] if limit and not new_regularization else [],
+            },
+        )
+        if decision is not None and decision.operation != "out_of_scope":
+            intent = OPERATIONS[decision.operation]
+            if decision.operation == "employee.other":
+                return {**cleared_draft, "intent": intent, "response": _OTHER_EMPLOYEE_RESPONSE}
+            fields = decision.model_dump(mode="json", exclude_none=True, exclude_unset=True)
+            starts_new_leave = (
+                decision.operation == "leave.apply" and fields.pop("continue_draft", None) is False
+            )
+            carry = (pending == intent and not starts_new_leave) or (
+                pending == "leave_cancel" and decision.operation == "leave.cancel"
+            )
+            return {
+                **({} if carry else cleared_draft),
+                "intent": intent,
+                "structured_operation": fields,
+            }
+
+    if (
         "leave_request" in allowed_intents
         and mentions_optional_holiday(message)
-        and (pending == "leave_request" or re.search(r"\b(?:apply|submit|book|take)\b", normalized))
+        and (
+            (pending == "leave_request" and normalized == "optional holiday")
+            or re.search(r"\b(?:apply|submit|book|request)\b", normalized)
+            or re.match(r"(?:i (?:want|need) to )?take\b", normalized)
+        )
         and not re.search(r"\b(?:cancel|withdraw|revoke)\b", normalized)
     ):
+        if pending == "leave_request" and normalized == "optional holiday":
+            return {"intent": "leave_request"}
         return {"intent": "leave_request", **cleared_draft}
+    if (
+        "holidays" in allowed_intents
+        and re.search(r"\bholidays?\b", normalized)
+        and not re.search(
+            r"\b(?:policy|policies|apply|submit|book|cancel|withdraw|revoke)\b", normalized
+        )
+    ):
+        return {"intent": "holidays", **cleared_draft}
     if "leave_data" in allowed_intents and re.match(
         r"how much (?:[a-z]+ ){0,4}leave\b", normalized
     ):
@@ -267,59 +337,6 @@ def route_intent(
         }
 
     direct_match = _match_direct_example(message, all_intents)
-    exact_configured_prompt = bool(
-        direct_match
-        and any(
-            isinstance(example, str)
-            and _normalize(without_acknowledgment(message)) == _normalize(example)
-            for key in ("exact_examples", "direct_examples")
-            for example in direct_match[1].get(key, [])
-        )
-    )
-    if (
-        services.settings.adapters.get("llm_provider") == "gemini"
-        and not exact_configured_prompt
-        and not (
-            direct_match
-            and (direct_match[0] not in allowed_intents or direct_match[0] == "welcome")
-        )
-        and normalized not in {"cancel", "never mind"}
-        and pending != "leave_cancel"
-    ):
-        recent_turns = state.get("conversation", [])
-        limit = services.settings.conversation_history_limit
-        decision = interpret_request(
-            services,
-            message,
-            current_attendance_time(services).date(),
-            set(allowed_intents),
-            {
-                "pending_workflow": pending,
-                "awaiting_detail": awaiting,
-                "pending_profile_field": awaiting if pending == "profile_update" else "",
-                "leave_draft": state.get("structured_leave_draft", {})
-                if pending == "leave_request"
-                else {},
-                "regularization_draft": state.get("pending_regularization", {})
-                if pending == "attendance_regularization"
-                else {},
-                "last_request_service": state.get("last_submitted_request", {}).get("service"),
-                "recent_history": recent_turns[-limit:] if limit and not new_regularization else [],
-            },
-        )
-        if decision is not None and (
-            not asks_for_absences(message) or decision.operation == "attendance.absences"
-        ):
-            intent = OPERATIONS[decision.operation]
-            carry = pending and intent == pending
-            return {
-                **({} if carry else cleared_draft),
-                "intent": intent,
-                "structured_operation": decision.model_dump(
-                    mode="json", exclude_none=True, exclude_unset=True
-                ),
-            }
-
     if "attendance_status" in allowed_intents and asks_for_absences(message):
         return {
             **cleared_draft,
@@ -409,6 +426,8 @@ def route_intent(
     legacy_intent = (
         legacy_decision.get("intent") if isinstance(legacy_decision, dict) else legacy_decision
     )
+    if legacy_intent == "other_employee":
+        return {**cleared_draft, "intent": "out_of_scope", "response": _OTHER_EMPLOYEE_RESPONSE}
     resolved_intent = (
         legacy_intent
         if isinstance(legacy_intent, str) and legacy_intent in allowed_intents

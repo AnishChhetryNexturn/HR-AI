@@ -1,4 +1,6 @@
+from hr_ai.application.attendance import current_attendance_time
 from hr_ai.application.runtime import RuntimeServices
+from hr_ai.domain.errors import IntegrationError, NotFoundError
 from hr_ai.domain.ports.attendance_repo import RegularizationRepository
 
 
@@ -9,8 +11,8 @@ def welcome_message(services: RuntimeServices, employee_name: str) -> str:
     first_name = names[0].replace("*", "") if names else ""
     greeting = f"Hi, **{first_name}**!" if first_name else "Hi there!"
     capabilities: list[str] = []
-    if features.get("policy_qa", False):
-        capabilities.append("**HR policies** - I can answer HR policy questions.")
+    if features.get("holidays", False):
+        capabilities.append("**Holidays** - Check public and optional holiday dates.")
     if features.get("leave_data", False):
         capabilities.append(
             "**Leave records** - Check your balance or see the status of your requests."
@@ -38,3 +40,30 @@ def welcome_message(services: RuntimeServices, employee_name: str) -> str:
 
     actions = "\n".join(f"- {capability}" for capability in capabilities)
     return f"{greeting} I can help with\n\n{actions}\n\nWhat would you like help with?"
+
+
+def welcome_attendance(services: RuntimeServices, employee_id: str) -> dict[str, str] | None:
+    if not services.settings.features.get("attendance_status", False):
+        return None
+    now = current_attendance_time(services)
+    day = now.date()
+    try:
+        entries = services.attendance_repo.get_entries(employee_id, day, day)
+    except NotFoundError:
+        entries = []
+    except (IntegrationError, RuntimeError, ValueError):
+        return {"date": day.isoformat(), "status": "Attendance unavailable"}
+
+    def latest(field: str) -> str:
+        punches = [
+            stamp.astimezone(now.tzinfo) if stamp.tzinfo else stamp.replace(tzinfo=now.tzinfo)
+            for entry in entries
+            if entry.attendance_date == day and (stamp := getattr(entry, field)) is not None
+        ]
+        return max(punches).strftime("%H:%M") if punches else "Not recorded"
+
+    return {
+        "date": day.isoformat(),
+        "check_in": latest("check_in"),
+        "check_out": latest("check_out"),
+    }
