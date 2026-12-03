@@ -1,3 +1,4 @@
+import logging
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from unittest.mock import Mock
@@ -7,7 +8,8 @@ from fastapi.testclient import TestClient
 
 from hr_ai.container import build_container
 from hr_ai.domain.entities.attendance import AttendanceEntry
-from hr_ai.domain.entities.leave import LeaveRequest
+from hr_ai.domain.entities.holiday import Holiday
+from hr_ai.domain.entities.leave import LeaveBalance, LeaveRequest
 from hr_ai.domain.entities.regularization import RegularizationRequest
 from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError
 from hr_ai.infrastructure.auth.mock_oauth_login import MockOAuthLogin
@@ -42,6 +44,34 @@ def test_profile_write_failure_clears_confirmation_for_every_editable_field() ->
             stale = client.post("/chat", json={**thread, "resume_payload": {"approved": True}})
             assert stale.status_code == 409
     assert repository.update_profile.call_count == 3
+
+
+def test_leave_cancellation_requires_reason_before_resuming() -> None:
+    container = build_container()
+    day = date.today() + timedelta(days=30)
+    leave = LeaveRequest(
+        employee_id="E1001", request_id="123456", leave_type="earned",
+        start_date=day, end_date=day, requested_days=1, status="APPROVED",
+    )
+    repository = Mock(wraps=container.leave_repo)
+    repository.get_requests.return_value = [leave]
+    repository.cancel_request.return_value = leave.model_copy(update={"status": "CANCELLED"})
+    with TestClient(create_app(replace(container, leave_repo=repository))) as client:
+        thread = {"thread_id": "leave-cancellation-reason"}
+        preview = client.post("/chat", json={**thread, "message": "Cancel my leave"})
+        assert preview.json()["interrupts"][0]["reason_required"] is True
+        missing = client.post(
+            "/chat", json={**thread, "resume_payload": {"approved": True, "reason": "  "}}
+        )
+        assert missing.status_code == 422
+        repository.cancel_request.assert_not_called()
+        result = client.post(
+            "/chat",
+            json={**thread, "resume_payload": {"approved": True, "reason": " Plans changed "}},
+        )
+        assert result.status_code == 200
+        assert "was cancelled" in result.json()["response"]
+        repository.cancel_request.assert_called_once_with("E1001", "123456", reason="Plans changed")
 
 
 def test_chat_endpoint_and_interrupt_resume(zoho_policy_catalog) -> None:
@@ -200,7 +230,16 @@ def test_zoho_unauthorized_diagnostic_mentions_scopes() -> None:
     assert "required Zoho People API scopes" in response.json()["detail"]
 
 
-def test_gemini_failures_return_provider_specific_diagnostics() -> None:
+@pytest.mark.parametrize(
+    ("provider_status", "message"),
+    [
+        (403, "Gemini rejected the API key"),
+        (429, "The AI assistant is busy right now. Please try again in a moment."),
+        (503, "The AI assistant is temporarily unavailable. Please try again in a moment."),
+        (None, "The AI assistant is temporarily unavailable. Please try again in a moment."),
+    ],
+)
+def test_gemini_failures_return_actionable_messages(provider_status, message, caplog) -> None:
     container = build_container()
     client = TestClient(create_app(container))
 
@@ -210,16 +249,77 @@ def test_gemini_failures_return_provider_specific_diagnostics() -> None:
 
         def invoke(self, *_args: object, **_kwargs: object) -> object:
             raise IntegrationError(
-                "Gemini request failed for role 'router' with HTTP 403",
+                f"Gemini failure for role 'answer', provider status: {provider_status}",
                 provider_code="gemini",
-                status_code=403,
+                status_code=provider_status,
             )
 
     client.app.state.graph = FailingGraph()
     response = client.post("/chat", json={"thread_id": "gemini-error", "message": "hello"})
 
     assert response.status_code == 502
-    assert "Gemini rejected the API key" in response.json()["detail"]
+    assert message in response.json()["detail"]
+    assert f"role 'answer', provider status: {provider_status}" in caplog.text
+
+
+@pytest.mark.parametrize("router_result", ["not valid JSON", '{"operation":"out_of_scope"}', None])
+@pytest.mark.parametrize("message", ["Show my leave balance", "Can you handle that thing?"])
+def test_chat_uses_at_most_one_model_routing_call(router_result, message) -> None:
+    container = build_container()
+    container.settings.adapters["llm_provider"] = "gemini"
+    model = Mock()
+    if router_result is None:
+        model.generate.side_effect = IntegrationError(
+            "Provider unavailable", provider_code="gemini"
+        )
+    else:
+        model.generate.return_value = router_result
+    container.llm = model
+    with TestClient(create_app(container)) as client:
+        result = client.post("/chat", json={"thread_id": "one-router-call", "message": message})
+    assert result.status_code == 200
+    model.generate.assert_called_once()
+    assert model.generate.call_args.args[0] == "router"
+    body = result.json()
+    assert not body["interrupts"]
+    if message == "Show my leave balance":
+        assert body["intent"] == "leave_data"
+        assert "leave balances" in body["response"]
+    else:
+        assert body["intent"] == "out_of_scope"
+        assert ("rephrase" if router_result != '{"operation":"out_of_scope"}' else "support") in (
+            body["response"]
+        )
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_chat_latency_logs_are_opt_in_and_correlated(enabled, caplog) -> None:
+    container = build_container()
+    container.settings.logging["latency"] = enabled
+    logger = "hr_ai.infrastructure.observability.timing"
+    with caplog.at_level(logging.INFO, logger=logger), TestClient(create_app(container)) as client:
+        response = client.post(
+            "/chat", json={"thread_id": "private-thread-name", "message": "Show my leave balance"}
+        )
+    assert response.status_code == 200
+    records = [record for record in caplog.records if record.name == logger]
+    if not enabled:
+        assert not records
+        return
+    messages = [record.getMessage() for record in records]
+    assert len({message.split()[1] for message in messages}) == 1
+    for stage in (
+        "chat.authentication",
+        "chat.checkpoint.read_before",
+        "chat.workflow.run",
+        "chat.checkpoint.read_after",
+        "chat.total",
+    ):
+        assert any(f"stage={stage} duration_ms=" in message for message in messages)
+    assert all("private-thread-name" not in message for message in messages)
+    assert all(
+        "Show my leave balance" not in message and "E1001" not in message for message in messages
+    )
 
 
 def test_demo_hr_read_apis() -> None:
@@ -237,6 +337,7 @@ def test_demo_hr_read_apis() -> None:
     assert client.get("/auth/status").json() == {
         "login_required": False,
         "authenticated": True,
+        "employee_id": "E1001",
     }
     assert client.get("/payslip").status_code == 404
     assert client.get("/payslip/2026-10").status_code == 404
@@ -347,14 +448,14 @@ def test_employee_can_submit_confirmed_leave_from_the_web_api() -> None:
         "end_date": (start + timedelta(days=30)).isoformat(),
         "confirmed": True,
     }
-    assert client.post("/leave/requests", json=over_balance).status_code == 201
+    assert client.post("/leave/requests", json=over_balance).status_code == 422
 
     leave["confirmed"] = True
     response = client.post("/leave/requests", json=leave)
     assert response.status_code == 201
     assert response.json()["leave_type"] == "annual"
     assert response.json()["requested_days"] == 1
-    assert len(container.leave_repo.get_requests("E1001")) == 3
+    assert len(container.leave_repo.get_requests("E1001")) == 2
 
 
 def test_duplicate_zoho_leave_is_returned_as_conflict() -> None:
@@ -1258,6 +1359,82 @@ def test_request_status_collects_id_then_service_in_separate_turns() -> None:
             assert expected in result["response"]
             assert not result["interrupts"]
     container.leave_repo.get_request.assert_called_once_with("E1001", "12345")
+
+
+def test_latest_leave_status_uses_request_date_and_handles_empty_history() -> None:
+    container = build_container()
+    container.settings.adapters["llm_provider"] = "gemini"
+    model = FakeLLM({"router": '{"operation":"leave.history"}'})
+    container.llm = model
+    latest = LeaveRequest(
+        employee_id="E1001",
+        leave_type="annual",
+        start_date=date(2026, 12, 1),
+        end_date=date(2026, 12, 1),
+        requested_days=1,
+        requested_on=date(2026, 11, 30),
+        request_id="123",
+        status="APPROVED",
+    )
+    older = latest.model_copy(
+        update={"requested_on": date(2026, 11, 29), "request_id": "122", "status": "PENDING"}
+    )
+    container.leave_repo.get_requests = Mock(side_effect=[[latest, older], []])
+    with TestClient(create_app(container)) as client:
+        for thread, expected in (
+            ("latest", "**123** is currently **APPROVED**"),
+            ("empty", "no leave requests"),
+        ):
+            response = client.post(
+                "/chat",
+                json={"thread_id": thread, "message": "Did my last leave request get approved?"},
+            )
+            assert expected in response.json()["response"]
+    assert [role for role, _prompt in model.calls] == ["router", "router"]
+
+
+@pytest.mark.parametrize("leave_type", ["optional_holiday", "annual"])
+def test_leave_preview_rejects_insufficient_balance(leave_type: str) -> None:
+    container = build_container()
+    day = date(2026, 12, 31)
+    container.leave_repo.list_holidays = Mock(return_value=[Holiday(day, "Holiday", optional=True)])
+    container.leave_repo.get_balance = Mock(
+        return_value=LeaveBalance(employee_id="E1001", leave_type=leave_type, available_days=0.83)
+    )
+    with TestClient(create_app(container)) as client:
+        response = client.post(
+            "/leave/requests/preview",
+            json={
+                "leave_type": leave_type,
+                "start_date": day.isoformat(),
+                "end_date": day.isoformat(),
+            },
+        )
+        assert response.status_code == 422
+        assert "0.83 day(s) available" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("provide_checkout", [True, False])
+def test_chat_regularization_preserves_provided_punch_times(provide_checkout: bool) -> None:
+    repository = Mock()
+    repository.get_entries.return_value = []
+    repository.submit_regularization = Mock()
+    thread = {"thread_id": "both-times-provided"}
+    message = "Apply for regularization on 2025-01-06, missed both punches, check in at 9 am"
+    if provide_checkout:
+        message += " and check out at 6 pm"
+    with TestClient(create_app(replace(build_container(), attendance_repo=repository))) as client:
+        response = client.post("/chat", json={**thread, "message": message})
+        if not provide_checkout:
+            assert "What time did you check out?" in response.json()["response"]
+            assert not response.json()["interrupts"]
+            response = client.post("/chat", json={**thread, "message": "6 pm"})
+        assert response.json()["interrupts"], response.json()
+        preview = response.json()["interrupts"][0]
+        assert preview["kind"] == "regularization_preview_confirmation"
+        assert preview["expected"]["check_in"] == "09:00:00"
+        assert preview["expected"]["check_out"] == "18:00:00"
+        repository.submit_regularization.assert_not_called()
 
 
 def test_missed_check_in_collects_missing_checkout_before_preview() -> None:

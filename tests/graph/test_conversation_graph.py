@@ -10,6 +10,7 @@ from hr_ai.application.features.policy_qa.graph import build_graph as build_poli
 from hr_ai.application.graph.main_graph import build_main_graph
 from hr_ai.container import build_container
 from hr_ai.domain.entities.holiday import Holiday
+from hr_ai.domain.entities.leave import LeaveBalance
 from hr_ai.domain.entities.policy import PolicyChunk
 from hr_ai.domain.entities.policy_document import PolicyDocument
 from hr_ai.domain.errors import NotFoundError
@@ -590,6 +591,25 @@ def test_leave_eligibility_response_uses_plain_language() -> None:
     assert not result["response"].startswith("{")
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Am I eligible for 20 days of earned leave?",
+        "Can you check if I have enough earned leave for a 20-day request?",
+    ],
+)
+def test_personal_leave_eligibility_does_not_route_to_policy_search(message: str) -> None:
+    container = make_container({"router": '{"operation":"policy.answer"}'})
+    container.settings.adapters["llm_provider"] = "gemini"
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": message},
+        {"configurable": {"thread_id": "personal-eligibility"}},
+    )
+    assert result["intent"] == "leave_eligibility"
+    assert "don't have enough Earned Leave for 20 day(s)" in result["response"]
+    assert [role for role, _prompt in container.llm.calls] == ["router"]
+
+
 def test_chat_leave_parser_handles_abbreviated_month_ranges() -> None:
     container = make_container()
     draft = parse_leave_draft("Apply for annual leave Nov 26-27, 2026", container)
@@ -803,11 +823,31 @@ def test_gemini_structured_profile_edit_keeps_value_and_requires_confirmation() 
 
 def test_optional_holiday_application_reaches_confirmation_in_chat() -> None:
     container = make_container()
+
+    def list_holidays(employee_id: str, start: date, end: date) -> list[Holiday]:
+        assert employee_id == "E1001"
+        assert (start, end) == (date(2027, 1, 1), date(2027, 12, 31))
+        return [
+            Holiday(date(2027, 2, 5), "Public Holiday", optional=False),
+            Holiday(date(2027, 2, 8), "Optional Holiday", optional=True),
+        ]
+
+    container.leave_repo.list_holidays = list_holidays
+    container.leave_repo.get_balance = lambda employee_id, leave_type: LeaveBalance(
+        employee_id=employee_id, leave_type=leave_type, available_days=2
+    )
     graph = build_main_graph(container)
     config = {"configurable": {"thread_id": "optional-holiday-application"}}
-    result = graph.invoke({"employee_id": "E1001", "message": "Apply for leave tomorrow"}, config)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "Apply for leave on 2027-02-05"}, config
+    )
     assert "Optional Holiday" in result["response"]
-    graph.invoke({"message": "optional holiday"}, config)
+    rejected = graph.invoke({"message": "optional holiday"}, config)
+    assert "2027-02-08 · Optional Holiday" in rejected["response"]
+    assert "Public Holiday" not in rejected["response"]
+    assert not graph.get_state(config).tasks
+    graph.invoke({"message": "2027-02-08"}, config)
     preview = graph.get_state(config).tasks[0].interrupts[0].value
     assert preview["kind"] == "leave_request_confirmation"
     assert preview["leave_type"] == "Optional Holiday"
+    assert preview["start_date"] == "2027-02-08"

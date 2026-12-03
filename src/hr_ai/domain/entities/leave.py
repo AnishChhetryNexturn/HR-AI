@@ -60,4 +60,5 @@ class LeaveRequest(BaseModel):
     request_id: str | None = None
     status: str | None = None
     reason: str | None = None
+    requested_on: date | None = None
     days: list[LeaveDay] = Field(default_factory=list)

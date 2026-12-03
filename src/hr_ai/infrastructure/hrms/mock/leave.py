@@ -46,6 +46,7 @@ class MockLeaveRepository:
             update={
                 "request_id": request.request_id or f"mock-{len(self._requests) + 1}",
                 "status": request.status or "SUBMITTED",
+                "requested_on": request.requested_on or date.today(),
             }
         )
         self._requests.append(created)
@@ -57,7 +58,9 @@ class MockLeaveRepository:
             for day in sorted(self.get_holidays(employee_id, start_date, end_date))
         ]
 
-    def cancel_request(self, employee_id: str, request_id: str) -> LeaveRequest:
+    def cancel_request(self, employee_id: str, request_id: str, *, reason: str) -> LeaveRequest:
+        if not reason.strip():
+            raise ValueError("A cancellation reason is required.")
         request = self.get_request(employee_id, request_id)
         if _normalized_status(request.status) not in {
             "pending",

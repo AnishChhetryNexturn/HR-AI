@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from hr_ai.application.runtime import RuntimeServices
@@ -20,6 +21,9 @@ from hr_ai.domain.errors import (
     ValidationError,
 )
 from hr_ai.domain.services.leave_calendar import leave_day_count
+
+if TYPE_CHECKING:
+    from hr_ai.domain.entities.holiday import Holiday
 
 _DATE_PATTERN = re.compile(
     r"\b(?:"
@@ -399,6 +403,40 @@ def _parse_one_date(value: str, default_year: int) -> date | None:
     return None
 
 
+class OptionalHolidayDateError(ValueError):
+    """The selected dates do not match the employee's optional holiday calendar."""
+
+
+def _validate_optional_holiday_dates(
+    services: RuntimeServices, employee_id: str, dates: list[date]
+) -> None:
+    years = sorted({day.year for day in dates})
+    holidays: set[Holiday] = set()
+    for year in years:
+        start, end = date(year, 1, 1), date(year, 12, 31)
+        holidays.update(
+            holiday
+            for holiday in services.leave_repo.list_holidays(employee_id, start, end)
+            if holiday.optional and start <= holiday.day <= end
+        )
+
+    unavailable = sorted(set(dates) - {holiday.day for holiday in holidays})
+    if not unavailable:
+        return
+    selected = ", ".join(day.isoformat() for day in unavailable)
+    heading = f"These dates are outside your optional holiday calendar: {selected}."
+    if not holidays:
+        period = ", ".join(str(year) for year in years)
+        raise OptionalHolidayDateError(
+            f"{heading} Zoho People lists no optional holidays for you in {period}."
+        )
+    options = "\n".join(
+        f"- {holiday.day.isoformat()} · {holiday.name}"
+        for holiday in sorted(holidays, key=lambda item: (item.day, item.name))
+    )
+    raise OptionalHolidayDateError(f"{heading}\n\nChoose a date from this list:\n\n{options}")
+
+
 def prepare_leave_request(
     services: RuntimeServices,
     employee_id: str,
@@ -427,8 +465,16 @@ def prepare_leave_request(
 
     if normalized_type not in services.leave_rules.leave_categories:
         raise ValueError(f"Leave type {normalized_type!r} is not configured.")
+    if normalized_type == "optional_holiday":
+        _validate_optional_holiday_dates(services, employee_id, dates)
     requested_days = float(leave_day_count(selected_days))
     balance = services.leave_repo.get_balance(employee_id, normalized_type)
+    if requested_days > balance.available_days:
+        raise ValueError(
+            f"You don't have sufficient leave balance for this request. "
+            f"You requested {requested_days:g} day(s) and have "
+            f"{balance.available_days:g} day(s) available."
+        )
     prepared = LeaveRequest(
         employee_id=employee_id,
         leave_type=normalized_type,

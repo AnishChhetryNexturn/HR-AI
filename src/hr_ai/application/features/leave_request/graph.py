@@ -6,6 +6,7 @@ from langgraph.types import interrupt
 
 from hr_ai.application.chat_text import is_capability_question
 from hr_ai.application.features.leave_request.tools import (
+    OptionalHolidayDateError,
     _organization_today,
     build_structured_leave_draft,
     normalize_leave_type,
@@ -32,7 +33,7 @@ from hr_ai.domain.errors import (
 def _leave_provider_failure(stage: str, error: IntegrationError) -> dict[str, str]:
     if stage == "prepare":
         response = (
-            "Zoho People couldn't load your leave balance. "
+            "Zoho People couldn't verify your leave details. "
             "No leave was submitted. Try again or check the dates in Zoho People."
         )
     elif error.status_code in {400, 401, 403, 409, 422}:
@@ -134,6 +135,19 @@ def build_graph(services: RuntimeServices) -> Any:
                 draft.leave_type or "",
                 draft.days,
             )
+        except OptionalHolidayDateError as exc:
+            return {
+                "response": str(exc),
+                "pending_action": "leave_request",
+                "awaiting_detail": "leave_dates",
+                "pending_leave_message": "Apply for optional holiday",
+                "structured_leave_draft": {
+                    "operation": "leave.apply",
+                    "leave_type": "optional_holiday",
+                    "duration": draft.days[0].duration.value,
+                    "session": draft.days[0].session.value if draft.days[0].session else None,
+                },
+            }
         except IntegrationError as exc:
             return _leave_provider_failure("prepare", exc)
         except (ConflictError, ValueError) as exc:
@@ -335,6 +349,7 @@ def _handle_leave_cancellation(
             "end_date": request.end_date.isoformat(),
             "requested_days": request.requested_days,
             "status": request.status,
+            "reason_required": True,
         }
     )
     approved = confirmation is True or (
@@ -343,6 +358,13 @@ def _handle_leave_cancellation(
     if not approved:
         return {
             "response": "No leave request was cancelled.",
+            "pending_action": "",
+            "pending_leave_message": "",
+        }
+    reason = confirmation.get("reason") if isinstance(confirmation, dict) else None
+    if not isinstance(reason, str) or not reason.strip():
+        return {
+            "response": "Enter a reason for cancellation before confirming.",
             "pending_action": "",
             "pending_leave_message": "",
         }
@@ -360,6 +382,7 @@ def _handle_leave_cancellation(
         cancelled = services.leave_repo.cancel_request(
             state["employee_id"],
             request.request_id or "",
+            reason=reason.strip(),
         )
     except ConflictError:
         return {

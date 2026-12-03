@@ -118,6 +118,7 @@ features:
   out_of_scope: true
 logging:
   level: INFO
+  latency: false
   mask_pii: true
   pii_patterns:
     - \b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b

@@ -79,12 +79,16 @@ class ZohoLeaveRepository:
     def get_request(self, employee_id: str, request_id: str) -> LeaveRequest:
         """Return one leave request only when Zoho confirms it belongs to the employee."""
         if not request_id.isascii() or not request_id.isdecimal():
-            raise ValueError("Zoho leave request ID must contain digits only.")
+            raise NotFoundError("Leave request was not found for this employee.")
         try:
             record = self._get_saved_leave_record(employee_id, request_id)
         except IntegrationError as exc:
-            if exc.status_code == 404:
+            if exc.status_code == 404 or exc.provider_code == "7049":
                 raise NotFoundError("Leave request was not found for this employee.") from exc
+            if exc.status_code == 400 and not any(
+                request.request_id == request_id for request in self.get_requests(employee_id)
+            ):
+                raise NotFoundError("Leave reference not found in the available history.") from exc
             raise
         employee_record_id = self._client.token_provider.get_employee_record_id(employee_id)
         owner = record.get("employee")
@@ -320,8 +324,11 @@ class ZohoLeaveRepository:
             )
         return submitted
 
-    def cancel_request(self, employee_id: str, request_id: str) -> LeaveRequest:
+    def cancel_request(self, employee_id: str, request_id: str, *, reason: str) -> LeaveRequest:
         """Cancel an employee-owned Zoho leave request and verify its resulting status."""
+        reason = reason.strip()
+        if not reason:
+            raise ValueError("A cancellation reason is required.")
         request = self.get_request(employee_id, request_id)
         if _normalized_status(request.status) not in {
             "pending",
@@ -334,6 +341,7 @@ class ZohoLeaveRepository:
         result = self._client.patch(
             employee_id,
             f"/people/api/v3/leave-tracker/leaves/{request_id}",
+            data={"reason": reason},
         )
         if result.get("status") != "success":
             raise IntegrationError("Zoho did not confirm the leave cancellation")
@@ -408,6 +416,7 @@ class ZohoLeaveRepository:
         if requested_days is None:
             duration = (ZohoLeaveRepository._date(end) - ZohoLeaveRepository._date(start)).days + 1
             requested_days = float(duration)
+        requested_on = record.get("date_of_request")
         return LeaveRequest(
             employee_id=employee_id,
             leave_type=name,
@@ -426,6 +435,7 @@ class ZohoLeaveRepository:
                 else None
             ),
             reason=str(record.get("reason")) if record.get("reason") else None,
+            requested_on=ZohoLeaveRepository._date(requested_on) if requested_on else None,
         )
 
     @staticmethod

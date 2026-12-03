@@ -17,6 +17,7 @@ OPERATIONS = {
     "leave.apply": "leave_request",
     "leave.cancel": "leave_request",
     "leave.balance": "leave_data",
+    "leave.eligibility": "leave_eligibility",
     "leave.history": "leave_data",
     "regularization.apply": "attendance_regularization",
     "regularization.from_absences": "attendance_regularization",
@@ -113,6 +114,7 @@ class AttendanceAbsences(Operation):
 class SimpleOperation(Operation):
     operation: Literal[
         "leave.cancel",
+        "leave.eligibility",
         "regularization.from_absences",
         "attendance.status",
         "holidays.list",
@@ -171,6 +173,8 @@ def interpret_request(
         "regularization. Give inclusive start_date and end_date, using Monday to Sunday for weeks. "
         "Distinguish history/status reads from new applications and cancellations. "
         "Use leave.apply for a request to apply, even if the type or dates are missing. "
+        "Use leave.eligibility when the user asks whether their balance covers a duration. "
+        "Use leave.balance when they only ask for the balance. "
         "Omit the type when unspecified. Use the keys in leave_types, never display names "
         "or guessed keys. For example, 'casual' uses the key mapped to Casual Leave. "
         "When a pending leave draft is supplied, interpret a reply such as 'casual' or "

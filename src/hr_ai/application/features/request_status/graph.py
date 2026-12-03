@@ -1,11 +1,12 @@
 import re
+from datetime import date
 from typing import Any
 
 from hr_ai.application.graph.state import GraphState
 from hr_ai.application.registry import build_feature_subgraph
 from hr_ai.application.request_history import bare_request_id
 from hr_ai.application.runtime import RuntimeServices
-from hr_ai.domain.errors import NotFoundError
+from hr_ai.domain.errors import IntegrationError, NotFoundError
 from hr_ai.domain.ports.attendance_repo import RegularizationStatusRepository
 
 
@@ -68,7 +69,10 @@ def build_graph(services: RuntimeServices) -> Any:
         request_id = explicit_id or (
             previous.get("id", "") if service == previous.get("service") else ""
         )
-        if not service or not request_id:
+        latest_leave = service == "leave" and not explicit_id and bool(
+            re.search(r"\b(?:last|latest|most recent)\b", message)
+        )
+        if not service or (not request_id and not latest_leave):
             return {
                 "response": (
                     "Is that a leave or regularization request?"
@@ -86,7 +90,20 @@ def build_graph(services: RuntimeServices) -> Any:
         employee_id = state["employee_id"]
         try:
             if service == "leave":
-                request = services.leave_repo.get_request(employee_id, request_id)
+                if latest_leave:
+                    requests = services.leave_repo.get_requests(employee_id)
+                    if not requests:
+                        return {
+                            "response": "You have no leave requests in the available history.",
+                            "pending_action": "",
+                        }
+                    request = max(
+                        enumerate(requests),
+                        key=lambda item: (item[1].requested_on or date.min, item[0]),
+                    )[1]
+                    request_id = request.request_id or ""
+                else:
+                    request = services.leave_repo.get_request(employee_id, request_id)
                 status = request.status or "Unavailable"
             else:
                 repository = services.attendance_repo
@@ -95,11 +112,18 @@ def build_graph(services: RuntimeServices) -> Any:
                 status = repository.get_regularization_request(employee_id, request_id).status
         except NotFoundError:
             return {
-                "response": "I couldn't find that request in your account. Check the request ID."
+                "response": "I couldn't find that request in your account. Check the request ID.",
+                "pending_action": "",
+            }
+        except (IntegrationError, RuntimeError):
+            return {
+                "response": "I couldn't check the request in Zoho People right now. Try again.",
+                "pending_action": "",
             }
         label = "Leave" if service == "leave" else "Regularization"
+        reference_text = f" **{request_id}**" if request_id else ""
         return {
-            "response": f"{label} request **{request_id}** is currently **{status}**.",
+            "response": f"{label} request{reference_text} is currently **{status}**.",
             "pending_action": "",
         }
 

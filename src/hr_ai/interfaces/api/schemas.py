@@ -39,6 +39,7 @@ class AuthStatusResponse(BaseModel):
 
     login_required: bool
     authenticated: bool
+    employee_id: str | None = None
 
 
 class LeaveBalanceResponse(LeaveBalance):

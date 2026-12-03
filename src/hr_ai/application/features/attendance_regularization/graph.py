@@ -17,9 +17,11 @@ from hr_ai.application.chat_text import (
 )
 from hr_ai.application.features.attendance_regularization.details import (
     collect_details,
+    collect_single_day_punches,
     confirms_both_missing,
     has_multiple_dates_or_times,
 )
+from hr_ai.application.features.leave_request.tools import parse_leave_date_mentions
 from hr_ai.application.graph.state import GraphState
 from hr_ai.application.registry import build_feature_subgraph
 from hr_ai.application.request_history import (
@@ -183,12 +185,18 @@ def _collect_or_open_form(state: GraphState, services: RuntimeServices) -> dict[
         form["intro"] = intro + "Fill in the form below, preview your corrections, and confirm."
 
     both_missing = pending and confirms_both_missing(message)
-    if not both_missing and has_multiple_dates_or_times(message):
-        return form
     operation = state.get("structured_operation", {})
     today = current_attendance_time(services).date()
+    supplied_punches = collect_single_day_punches(message, pending, today)
+    if supplied_punches is None and not both_missing and has_multiple_dates_or_times(message):
+        return form
     collecting_checkout = state.get("awaiting_detail") in {"checkout_time", "checkout_meridiem"}
-    if collecting_checkout:
+    if supplied_punches is not None:
+        details = supplied_punches
+        dates, invalid = parse_leave_date_mentions(message, services)
+        if len(dates) == 1 and not invalid:
+            details["worked_date"] = dates[0].isoformat()
+    elif collecting_checkout:
         ambiguous = pending.get("checkout_ambiguous_time")
         checkout = collect_details(
             message, {"ambiguous_time": ambiguous} if ambiguous else {}, today
@@ -208,7 +216,11 @@ def _collect_or_open_form(state: GraphState, services: RuntimeServices) -> dict[
         }
         if "worked_date" in pending:
             details["worked_date"] = pending["worked_date"]
-    elif operation.get("operation") == "regularization.apply" and not collecting_checkout:
+    elif (
+        operation.get("operation") == "regularization.apply"
+        and not collecting_checkout
+        and supplied_punches is None
+    ):
         proposed_date = operation.get("worked_date")
         if pending.get("worked_date") and proposed_date and proposed_date != pending["worked_date"]:
             details = collect_details(message, {}, today)

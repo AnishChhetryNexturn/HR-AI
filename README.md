@@ -236,6 +236,19 @@ was created before the hook was installed, run `make format` and then `make
 lint`. CI deliberately checks formatting rather than silently rewriting files,
 so run `make lint` locally before pushing.
 
+## Measuring chat latency
+
+Set `HR_AI_LOGGING__LATENCY=true` in `.env` and restart the server. At `INFO`
+log level, each `POST /chat` gets a random request ID shared by its timing lines.
+Compare `chat.total`, authentication, checkpoint reads, and the workflow. The
+workflow includes any Gemini or Ollama calls (labeled by role) and Zoho API
+calls. Authentication can include token loading and a Zoho refresh. These
+durations overlap, so don't add parent and child stages together.
+
+Timing lines omit prompts, employee and thread IDs, tokens, and API URLs.
+They measure server time for the chat response, excluding browser rendering and
+dashboard refresh requests. Set the flag to `false` to disable the timing logs.
+
 ## Running tests
 
 The automated suite uses mock HR repositories, mock authentication, in-memory

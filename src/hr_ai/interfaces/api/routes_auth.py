@@ -51,6 +51,7 @@ def auth_status(request: Request) -> AuthStatusResponse:
     return AuthStatusResponse(
         login_required=container.oauth_login is not None,
         authenticated=bool(employee_id),
+        employee_id=employee_id,
     )
 
 

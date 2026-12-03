@@ -18,6 +18,7 @@ from hr_ai.application.features.attendance_regularization.details import (
     matches_expected_reply,
 )
 from hr_ai.application.features.attendance_status.absences import asks_for_absences
+from hr_ai.application.features.leave_eligibility.graph import LEAVE_DAY_COUNT
 from hr_ai.application.features.leave_request.tools import (
     looks_like_leave_follow_up,
     parse_expected_leave_reply,
@@ -87,8 +88,10 @@ def route_intent(
     if new_regularization:
         pending = ""
     normalized = _normalize(message)
+    decision = None
+    uses_structured_router = services.settings.adapters.get("llm_provider") in {"gemini", "ollama"}
     if (
-        services.settings.adapters.get("llm_provider") in {"gemini", "ollama"}
+        uses_structured_router
         and normalized not in {"cancel", "never mind"}
         and not requests_regularization_cancellation(message)
     ):
@@ -118,22 +121,43 @@ def route_intent(
                 "recent_history": recent_turns[-limit:] if limit and not new_regularization else [],
             },
         )
-        if decision is not None and decision.operation != "out_of_scope":
-            intent = OPERATIONS[decision.operation]
-            if decision.operation == "employee.other":
-                return {**cleared_draft, "intent": intent, "response": _OTHER_EMPLOYEE_RESPONSE}
-            fields = decision.model_dump(mode="json", exclude_none=True, exclude_unset=True)
-            starts_new_leave = (
-                decision.operation == "leave.apply" and fields.pop("continue_draft", None) is False
-            )
-            carry = (pending == intent and not starts_new_leave) or (
-                pending == "leave_cancel" and decision.operation == "leave.cancel"
-            )
-            return {
-                **({} if carry else cleared_draft),
-                "intent": intent,
-                "structured_operation": fields,
-            }
+
+    operation = decision.operation if decision is not None else None
+    if (
+        "request_status" in allowed_intents
+        and operation in {None, "out_of_scope", "leave.history"}
+        and re.search(r"\b(?:last|latest|most recent) leave request\b", normalized)
+        and re.search(r"\b(?:approval|approved|status|pending|rejected)\b", normalized)
+    ):
+        return {**cleared_draft, "intent": "request_status"}
+    if (
+        "leave_eligibility" in allowed_intents
+        and operation in {None, "out_of_scope", "leave.balance", "policy.answer"}
+        and re.search(r"\b(?:leave|optional holidays?)\b", message, re.IGNORECASE)
+        and not re.search(r"\bpolicy\b", message, re.IGNORECASE)
+        and (
+            re.search(r"\b(?:am i|whether i am|if i(?: am|'m))\s+eligible\b", normalized)
+            or LEAVE_DAY_COUNT.search(message)
+            and re.search(r"\b(?:enough|can i take|can i use)\b", message, re.IGNORECASE)
+        )
+    ):
+        return {**cleared_draft, "intent": "leave_eligibility"}
+    if decision is not None and decision.operation != "out_of_scope":
+        intent = OPERATIONS[decision.operation]
+        if decision.operation == "employee.other":
+            return {**cleared_draft, "intent": intent, "response": _OTHER_EMPLOYEE_RESPONSE}
+        fields = decision.model_dump(mode="json", exclude_none=True, exclude_unset=True)
+        starts_new_leave = (
+            decision.operation == "leave.apply" and fields.pop("continue_draft", None) is False
+        )
+        carry = (pending == intent and not starts_new_leave) or (
+            pending == "leave_cancel" and decision.operation == "leave.cancel"
+        )
+        return {
+            **({} if carry else cleared_draft),
+            "intent": intent,
+            "structured_operation": fields,
+        }
 
     if (
         "leave_request" in allowed_intents
@@ -398,12 +422,28 @@ def route_intent(
             "pending_regularization": {},
         }
     if "leave_request" in allowed_intents:
-        if state.get("pending_action") == "leave_cancel":
+        if state.get("pending_action") == "leave_cancel" and (
+            not uses_structured_router
+            or _looks_like_leave_cancel_follow_up(message)
+            or looks_like_leave_follow_up(message, services)
+            or bare_request_id(message)
+            or normalized in {"cancel", "never mind"}
+        ):
             return {"intent": "leave_request"}
         if state.get("pending_action") == "leave_request" and looks_like_leave_follow_up(
             state["message"], services
         ):
             return {"intent": "leave_request"}
+    if uses_structured_router:
+        if decision is not None:
+            return {**cleared_draft, "intent": "out_of_scope"}
+        return {
+            "intent": "out_of_scope",
+            "response": (
+                "I couldn't tell which HR task you want. Could you rephrase what you'd like me "
+                "to do?"
+            ),
+        }
     intent_config["intents"] = {
         intent: config for intent, config in all_intents.items() if intent in allowed_intents
     }
