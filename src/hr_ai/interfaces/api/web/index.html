@@ -92,6 +92,8 @@
       .quick-assistant h2 { position: relative; z-index: 1; margin: 20px 0 8px; font-size: 20px; letter-spacing: -.04em; }
       .quick-assistant p { position: relative; z-index: 1; max-width: 295px; margin: 0; color: rgba(255,255,255,.7); font-size: 11px; line-height: 1.65; }
       .assistant-link { position: relative; z-index: 1; margin-top: 18px; padding: 9px 12px; border: 0; border-radius: 8px; color: var(--green-dark); background: var(--lime); font-size: 11px; font-weight: 750; }
+      .theme-toggle { width: 36px; height: 36px; display: grid; flex: 0 0 auto; place-items: center; padding: 0; }
+      .theme-toggle svg { width: 18px; height: 18px; }
       .recent-card { margin-top: 16px; }
       .request-list { display: grid; gap: 0; }
       .request-row { display: flex; justify-content: space-between; gap: 14px; padding: 12px 0; border-top: 1px solid #f0f2f0; font-size: 11px; }
@@ -298,6 +300,22 @@
       :root[data-theme="dark"] .leave-day-row button { background: #303a34; }
       :root[data-theme="dark"] .file-readiness { color: #a9dec1; background: #263d32; }
       :root[data-theme="dark"] .file-readiness.unsupported { color: #ead49a; background: #4a3e24; }
+      :root[data-theme="dark"] .quick-assistant {
+        border: 1px solid #3b5949;
+        color: #f0f5f1;
+        background: linear-gradient(135deg, #22382e, #294638);
+      }
+      :root[data-theme="dark"] .quick-assistant p { color: #c6d5cb; }
+      :root[data-theme="dark"] .assistant-orb {
+        color: #19392a;
+        background: #c5e5ce;
+      }
+      :root[data-theme="dark"] .quick-assistant .assistant-link {
+        color: #18382a;
+        background: #b9dfc5;
+      }
+      :root[data-theme="dark"] .quick-assistant .assistant-link:hover { background: #cdebd5; }
+      :root[data-theme="dark"] .theme-toggle:hover { background: #263d32; }
     </style>
   </head>
   <body>
@@ -327,7 +345,7 @@
         <header class="topbar">
           <div class="top-status"><span class="online-dot"></span> <span id="workspace-label">Demo workspace</span></div>
           <span class="top-divider"></span>
-          <button class="logout-button theme-toggle" id="theme-toggle" type="button" aria-pressed="false">Dark mode</button>
+          <button class="logout-button theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark mode" title="Switch to dark mode" aria-pressed="false"></button>
           <div class="top-user"><div class="avatar" id="top-avatar">--</div><div><div class="top-user-name" id="top-name">Loading profile</div><div class="top-user-role" id="top-role">Employee</div></div></div>
           <button class="logout-button" id="logout" hidden>Sign out</button>
           <button class="logout-button" id="logout-everywhere" type="button" hidden>Sign out everywhere</button>
@@ -337,12 +355,18 @@
     </div>
     <script>
       const themeKey = "hr-ai-theme";
+      const themeIcons = {
+        moon: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.2 15.1A8.5 8.5 0 0 1 8.9 3.8 8.5 8.5 0 1 0 20.2 15.1Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        sun: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.7"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>'
+      };
       function applyTheme(theme) {
         const dark = theme === "dark";
         document.documentElement.dataset.theme = dark ? "dark" : "light";
         const toggle = document.getElementById("theme-toggle");
         if (toggle) {
-          toggle.textContent = dark ? "Light mode" : "Dark mode";
+          toggle.innerHTML = dark ? themeIcons.sun : themeIcons.moon;
+          toggle.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+          toggle.title = dark ? "Switch to light mode" : "Switch to dark mode";
           toggle.setAttribute("aria-pressed", String(dark));
         }
         document.querySelector('meta[name="theme-color"]').content = dark ? "#141a17" : "#f5f7f5";
