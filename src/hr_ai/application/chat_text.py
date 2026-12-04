@@ -12,6 +12,33 @@ def without_acknowledgment(message: str) -> str:
     return _ACKNOWLEDGMENT.sub("", message, count=1)
 
 
+def targets_another_employee(message: str) -> bool:
+    text = message.casefold().replace("’", "'")
+    records = (
+        r"(?:profile|details|phone(?: number)?|email|salary|address|leave(?: balance| request)?"
+        r"|attendance|regulari[sz]ation)"
+    )
+    return bool(
+        re.search(r"\bon behalf of (?!me\b|myself\b)\w+", text)
+        or re.search(r"\b(?:another|other) employee(?:'s)?\s+" + records + r"\b", text)
+        or re.search(
+            rf"\b{records}\s+(?:of|for)\s+"
+            r"(?:another employee|other employees?|employee (?:id )?[\w-]*\d[\w-]*)\b",
+            text,
+        )
+        or re.search(
+            r"\b(?:profile|phone(?: number)?|email|salary|address|leave balance|attendance record)"
+            r"\s+of\s+(?:[a-z][a-z'-]*\s+){1,3}[a-z][a-z'-]*[?.!]*\s*$",
+            text,
+        )
+        or re.search(
+            rf"\b(?!(?:today|yesterday|tomorrow|week|month|year|company|our|what|who|it)\b)"
+            rf"[a-z][a-z-]*'s\s+{records}\b",
+            text,
+        )
+    )
+
+
 def is_capability_question(message: str) -> bool:
     return bool(_CAPABILITY_QUESTION.match(without_acknowledgment(message)))
 

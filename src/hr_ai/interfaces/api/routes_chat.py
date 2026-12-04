@@ -6,8 +6,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langgraph.types import Command
 
 from hr_ai.application.chat_text import starts_new_regularization, wants_fresh_chat
-from hr_ai.application.features.welcome.tools import welcome_message
-from hr_ai.infrastructure.observability.timing import timed
+from hr_ai.application.features.welcome.tools import welcome_attendance, welcome_message
+from hr_ai.infrastructure.observability.timing import timed_stage
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import ChatRequest, ChatResponse, ChatThread
 
@@ -16,8 +16,7 @@ bearer = HTTPBearer(auto_error=False)
 
 
 def _owned_chat_snapshot(graph: Any, config: dict[str, Any], employee_id: str) -> Any:
-    with timed("chat.checkpoint.read_before"):
-        snapshot = graph.get_state(config)
+    snapshot = graph.get_state(config)
     thread_owner = snapshot.values.get("employee_id")
     if thread_owner is not None and thread_owner != employee_id:
         raise HTTPException(status_code=403, detail="This conversation belongs to another employee")
@@ -43,12 +42,15 @@ def restart_chat(
 def chat_welcome(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> dict[str, str]:
+) -> dict[str, str | dict[str, str] | None]:
     """Show the personalized welcome without adding a conversation turn."""
     container = get_container(request)
     employee_id = authenticate_employee(container, credentials, request)
     employee = container.employee_repo.get_employee(employee_id)
-    return {"response": welcome_message(container, employee.name)}
+    return {
+        "response": welcome_message(container, employee.name),
+        "attendance": welcome_attendance(container, employee_id),
+    }
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -59,11 +61,12 @@ def chat(
 ) -> ChatResponse:
     """Run or resume a graph invocation for the authenticated employee."""
     container = get_container(request)
-    with timed("chat.authentication"):
+    with timed_stage("chat.authentication"):
         employee_id = authenticate_employee(container, credentials, request)
     graph = request.app.state.graph
     config = {"configurable": {"thread_id": body.thread_id}}
-    snapshot = _owned_chat_snapshot(graph, config, employee_id)
+    with timed_stage("chat.checkpoint.read_before"):
+        snapshot = _owned_chat_snapshot(graph, config, employee_id)
     if body.resume_payload is None and body.message and wants_fresh_chat(body.message):
         if snapshot.values.get("employee_id") == employee_id:
             container.checkpointer.delete_thread(body.thread_id)
@@ -79,8 +82,19 @@ def chat(
             )
         if not pending:
             raise HTTPException(status_code=409, detail="There is no pending confirmation.")
-        with timed("chat.workflow"):
-            result: dict[str, Any] = graph.invoke(Command(resume=body.resume_payload), config)
+        payload = body.resume_payload
+        approved = payload is True or (
+            isinstance(payload, dict) and payload.get("approved") is True
+        )
+        if approved and any(
+            isinstance(item, dict) and item.get("kind") == "leave_cancel_confirmation"
+            for item in pending
+        ):
+            reason = payload.get("reason") if isinstance(payload, dict) else None
+            if not isinstance(reason, str) or not reason.strip():
+                raise HTTPException(status_code=422, detail="Reason for cancellation is required.")
+        with timed_stage("chat.workflow.resume"):
+            result: dict[str, Any] = graph.invoke(Command(resume=payload), config)
     else:
         if not body.message:
             raise HTTPException(status_code=422, detail="A message is required to start a turn")
@@ -92,7 +106,7 @@ def chat(
                 for item in pending
             )
             if replace_preview:
-                with timed("chat.workflow"):
+                with timed_stage("chat.workflow.dismiss_previous"):
                     graph.invoke(Command(resume={"approved": False}), config)
             else:
                 return ChatResponse(
@@ -100,12 +114,12 @@ def chat(
                     response="Review the pending preview and choose Confirm or Cancel to continue.",
                     interrupts=pending,
                 )
-        with timed("chat.workflow"):
+        with timed_stage("chat.workflow.run"):
             result = graph.invoke(
                 {"employee_id": employee_id, "message": body.message},
                 config,
             )
-    with timed("chat.checkpoint.read_after"):
+    with timed_stage("chat.checkpoint.read_after"):
         snapshot = graph.get_state(config)
     interrupts = [item.value for task in snapshot.tasks for item in task.interrupts]
     response = result.get("response")

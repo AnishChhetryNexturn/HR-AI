@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 import httpx
 
 from hr_ai.domain.ports.oauth_session_store import OAuthSessionStore, OAuthTokens
-from hr_ai.infrastructure.observability.timing import timed
+from hr_ai.infrastructure.observability.timing import timed_stage
 from hr_ai.infrastructure.persistence.memory_oauth_sessions import MemoryOAuthSessionStore
 
 _request_tokens: ContextVar[dict[tuple[object, str], OAuthTokens] | None] = ContextVar(
@@ -148,7 +148,7 @@ class ZohoPeopleOAuthAuthenticator:
         """Resolve an opaque app session to its verified Zoho employee ID."""
         if not credential:
             raise PermissionError("Zoho sign-in is required")
-        with timed("zoho.session.resolve"):
+        with timed_stage("zoho.session.resolve"):
             employee_id = self._session_store.resolve(credential, epoch_time())
         if employee_id is None:
             raise PermissionError("Zoho session is invalid or expired")
@@ -174,7 +174,7 @@ class ZohoPeopleOAuthAuthenticator:
         cached = cache.get(key) if cache is not None else None
         if cached is not None and (not refresh or cached.expires_at > now + 60):
             return cached
-        with timed("zoho.session.tokens"):
+        with timed_stage("zoho.session.tokens"):
             tokens = self._session_store.tokens(
                 employee_id, now, self._refresh if refresh else None
             )
@@ -183,15 +183,16 @@ class ZohoPeopleOAuthAuthenticator:
         return tokens
 
     def _refresh(self, employee: OAuthTokens) -> OAuthTokens:
-        token_data = self._post_form(
-            f"{self._accounts_url}/oauth/v2/token",
-            {
-                "grant_type": "refresh_token",
-                "client_id": self._client_id,
-                "client_secret": self._client_secret,
-                "refresh_token": employee.refresh_token,
-            },
-        )
+        with timed_stage("zoho.oauth.refresh"):
+            token_data = self._post_form(
+                f"{self._accounts_url}/oauth/v2/token",
+                {
+                    "grant_type": "refresh_token",
+                    "client_id": self._client_id,
+                    "client_secret": self._client_secret,
+                    "refresh_token": employee.refresh_token,
+                },
+            )
         access_token = token_data.get("access_token")
         expires_in = token_data.get("expires_in")
         if not isinstance(access_token, str):

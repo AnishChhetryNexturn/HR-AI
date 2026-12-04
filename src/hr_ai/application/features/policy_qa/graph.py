@@ -1,4 +1,3 @@
-import logging
 import re
 from typing import Any
 
@@ -13,8 +12,6 @@ from hr_ai.application.runtime import RuntimeServices
 from hr_ai.domain.entities.policy import PolicyChunk
 from hr_ai.domain.entities.policy_document import PolicyDocument
 from hr_ai.domain.errors import IntegrationError
-
-logger = logging.getLogger(__name__)
 
 _GENERIC_FILE_TERMS = {
     "company",
@@ -193,28 +190,12 @@ def build_graph(services: RuntimeServices) -> Any:
         return {"response": draft, "citations": citations}
 
     def refuse(state: PolicyQAState) -> dict[str, Any]:
-        chunks = state.get("retrieved_chunks", [])
-        if not state.get("relevant_chunks"):
-            stage = "relevance"
-        elif not state.get("verification_passed"):
-            stage = "verification"
-        elif not state.get("citation_valid"):
-            stage = "citation"
-        else:
-            stage = "unknown"
-        top_score = max((chunk.score for chunk in chunks), default=0.0)
-        logger.warning(
-            "Policy answer refused at %s stage (retrieved=%d, top_score=%.3f)",
-            stage,
-            len(chunks),
-            top_score,
-        )
         employee_id = state.get("employee_id")
         response = (
             _unavailable_policy_reason(
                 services, employee_id, state["message"], state.get("policy_catalog")
             )
-            if stage == "relevance" and employee_id
+            if not state.get("relevant_chunks") and employee_id
             else refusal_response(services)
         )
         return {"response": response, "citations": []}

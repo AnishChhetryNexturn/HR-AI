@@ -2,6 +2,7 @@ import json
 from datetime import date
 from pathlib import Path
 
+from hr_ai.domain.entities.holiday import Holiday
 from hr_ai.domain.entities.leave import LeaveBalance, LeaveRequest
 from hr_ai.domain.errors import ConflictError, NotFoundError
 
@@ -45,12 +46,21 @@ class MockLeaveRepository:
             update={
                 "request_id": request.request_id or f"mock-{len(self._requests) + 1}",
                 "status": request.status or "SUBMITTED",
+                "requested_on": request.requested_on or date.today(),
             }
         )
         self._requests.append(created)
         return created
 
-    def cancel_request(self, employee_id: str, request_id: str) -> LeaveRequest:
+    def list_holidays(self, employee_id: str, start_date: date, end_date: date) -> list[Holiday]:
+        return [
+            Holiday(day, "Public holiday", optional=False)
+            for day in sorted(self.get_holidays(employee_id, start_date, end_date))
+        ]
+
+    def cancel_request(self, employee_id: str, request_id: str, *, reason: str) -> LeaveRequest:
+        if not reason.strip():
+            raise ValueError("A cancellation reason is required.")
         request = self.get_request(employee_id, request_id)
         if _normalized_status(request.status) not in {
             "pending",

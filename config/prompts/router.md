@@ -1,4 +1,6 @@
 Choose one intent from the configured intent list that best matches the current user message.
+Use other_employee for requests to view another employee's records or perform HR actions
+on their behalf. This includes profile, leave, and attendance requests.
 Distinguish informational questions from requested actions: balance or eligibility questions are
 not leave applications; an explicit request to apply/request leave is leave_request; live
 check-in and check-out actions are out_of_scope. Questions about what an HR policy says,

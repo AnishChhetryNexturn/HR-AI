@@ -14,8 +14,10 @@ def build_graph(services: RuntimeServices) -> Any:
     def execute(state: GraphState) -> dict[str, Any]:
         sync_service = build_policy_document_sync_service(services)
         message = state["message"].strip()
-        wants_sync = bool(
-            re.search(r"\b(?:import|sync|synchronize|refresh|update)\b", message, re.I)
+        operation = state.get("structured_operation", {}).get("operation")
+        wants_sync = operation == "policy.files.import" or (
+            not operation
+            and bool(re.search(r"\b(?:import|sync|synchronize|refresh|update)\b", message, re.I))
         )
         employee_id = state["employee_id"]
         try:
