@@ -242,6 +242,62 @@
         .message { max-width: 90%; }
         .top-status { font-size: 0; }
       }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --ink: #e7eeea;
+        --muted: #a3afa8;
+        --line: #303a34;
+        --paper: #1d2521;
+        --canvas: #141a17;
+        --green: #58b88e;
+        --green-soft: #263d32;
+        --lime: #36523c;
+        --amber: #4a3e24;
+        --shadow: 0 18px 55px rgba(0, 0, 0, .24);
+      }
+      :root[data-theme="dark"] .sidebar { background: #1b221e; }
+      :root[data-theme="dark"] .nav-label,
+      :root[data-theme="dark"] .stat-foot,
+      :root[data-theme="dark"] .date-label,
+      :root[data-theme="dark"] .data-table th { color: #a3afa8; }
+      :root[data-theme="dark"] .nav button { color: #aab8af; }
+      :root[data-theme="dark"] .nav button:hover,
+      :root[data-theme="dark"] .prompt-item:hover { background: #242e28; }
+      :root[data-theme="dark"] .nav button.active { color: #b8e4cb; }
+      :root[data-theme="dark"] .help-card,
+      :root[data-theme="dark"] .metric,
+      :root[data-theme="dark"] .privacy-note,
+      :root[data-theme="dark"] .leave-review { background: #222b26; }
+      :root[data-theme="dark"] .topbar { background: rgba(27, 34, 30, .92); }
+      :root[data-theme="dark"] .top-status,
+      :root[data-theme="dark"] .logout-button,
+      :root[data-theme="dark"] .prompt-item,
+      :root[data-theme="dark"] .suggestion,
+      :root[data-theme="dark"] .action-button.secondary,
+      :root[data-theme="dark"] .leave-day-row button { color: #c1ccc5; }
+      :root[data-theme="dark"] .logout-button,
+      :root[data-theme="dark"] .suggestion,
+      :root[data-theme="dark"] .prompt-item { background: #1d2521; }
+      :root[data-theme="dark"] .avatar { color: #d8ebdc; }
+      :root[data-theme="dark"] .progress { background: #303932; }
+      :root[data-theme="dark"] .request-row,
+      :root[data-theme="dark"] .profile-detail,
+      :root[data-theme="dark"] .data-table td,
+      :root[data-theme="dark"] .chat-top,
+      :root[data-theme="dark"] .chat-form { border-color: var(--line); }
+      :root[data-theme="dark"] .message.assistant { border-color: #303a34; background: #202823; }
+      :root[data-theme="dark"] .message-note { color: #b6c1ba; }
+      :root[data-theme="dark"] .message.assistant strong { color: var(--ink); }
+      :root[data-theme="dark"] .form-field input,
+      :root[data-theme="dark"] .form-field select,
+      :root[data-theme="dark"] .form-field textarea,
+      :root[data-theme="dark"] .chat-form input { color: var(--ink); background: #171e1a; }
+      :root[data-theme="dark"] .form-field,
+      :root[data-theme="dark"] .confirmation-check { color: #b6c1ba; }
+      :root[data-theme="dark"] .action-button.secondary,
+      :root[data-theme="dark"] .leave-day-row button { background: #303a34; }
+      :root[data-theme="dark"] .file-readiness { color: #a9dec1; background: #263d32; }
+      :root[data-theme="dark"] .file-readiness.unsupported { color: #ead49a; background: #4a3e24; }
     </style>
   </head>
   <body>
@@ -271,6 +327,7 @@
         <header class="topbar">
           <div class="top-status"><span class="online-dot"></span> <span id="workspace-label">Demo workspace</span></div>
           <span class="top-divider"></span>
+          <button class="logout-button theme-toggle" id="theme-toggle" type="button" aria-pressed="false">Dark mode</button>
           <div class="top-user"><div class="avatar" id="top-avatar">--</div><div><div class="top-user-name" id="top-name">Loading profile</div><div class="top-user-role" id="top-role">Employee</div></div></div>
           <button class="logout-button" id="logout" hidden>Sign out</button>
           <button class="logout-button" id="logout-everywhere" type="button" hidden>Sign out everywhere</button>
@@ -279,6 +336,18 @@
       </main>
     </div>
     <script>
+      const themeKey = "hr-ai-theme";
+      function applyTheme(theme) {
+        const dark = theme === "dark";
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        const toggle = document.getElementById("theme-toggle");
+        if (toggle) {
+          toggle.textContent = dark ? "Light mode" : "Dark mode";
+          toggle.setAttribute("aria-pressed", String(dark));
+        }
+        document.querySelector('meta[name="theme-color"]').content = dark ? "#141a17" : "#f5f7f5";
+      }
+      applyTheme(localStorage.getItem(themeKey) || "light");
       const state = { page: "overview", profile: null, balances: [], balanceError: null, requests: [], attendance: null, attendanceError: null, dailyEntries: [], dailyEntriesError: null, policyDocuments: [], selectedPolicyDocumentIds: [], policyDocumentsError: null, policyDocumentsLoading: false, policySyncing: false, policySyncError: null, policySyncResult: null, authRequired: false, busy: false, leaveSelections: [], leavePreview: null, regularizationChatBox: null, chatWelcome: null };
       const icons = {
         leave: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.6"/><path d="M8 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
@@ -1499,6 +1568,11 @@ Reason: ${reason}`;
       }
       document.querySelectorAll(".nav button").forEach((button) => button.addEventListener("click", () => changePage(button.dataset.page)));
       document.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => changePage(button.dataset.go)));
+      document.getElementById("theme-toggle").addEventListener("click", () => {
+        const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+        localStorage.setItem(themeKey, theme);
+        applyTheme(theme);
+      });
       document.getElementById("logout").addEventListener("click", async () => {
         await fetch("/auth/logout", { method: "POST" });
         window.location.assign("/");
