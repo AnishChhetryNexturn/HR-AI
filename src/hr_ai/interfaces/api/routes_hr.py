@@ -28,7 +28,7 @@ from hr_ai.domain.entities.regularization import (
     MissingPunch,
     RegularizationRequest,
 )
-from hr_ai.domain.errors import ConflictError, NotFoundError
+from hr_ai.domain.errors import ConflictError, NotFoundError, ValidationError
 from hr_ai.domain.ports.attendance_repo import RegularizationRepository
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import (
@@ -84,7 +84,7 @@ def get_leave_balances(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> list[LeaveBalanceResponse]:
-    """Get all configured leave balances for the authenticated employee."""
+    """Get available configured leave balances for the authenticated employee."""
     container = get_container(request)
     employee_id = _employee_id(request, credentials)
     balances: list[LeaveBalanceResponse] = []
@@ -97,8 +97,8 @@ def get_leave_balances(
                     display_name=_leave_display_name(container, leave_type),
                 )
             )
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except NotFoundError:
+            continue
     return balances
 
 
@@ -161,7 +161,7 @@ def _prepare_leave_request(
     body: LeaveSubmissionRequest,
     container: RuntimeContainer,
     employee_id: str,
-) -> tuple[LeaveRequest, LeaveBalance, dict[str, str | bool | float]]:
+) -> tuple[LeaveRequest, LeaveBalance]:
     if body.start_date > body.end_date:
         raise HTTPException(status_code=422, detail="start_date must not be after end_date")
     leave_type = body.leave_type.strip()
@@ -198,10 +198,10 @@ def preview_leave_request(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> LeavePreviewResponse:
-    """Calculate chargeable dates and balance before an employee confirms leave."""
+    """Show selected dates and current balance before an employee confirms leave."""
     container = get_container(request)
     employee_id = _employee_id(request, credentials)
-    prepared, balance, eligibility = _prepare_leave_request(body, container, employee_id)
+    prepared, balance = _prepare_leave_request(body, container, employee_id)
     return LeavePreviewResponse(
         leave_type=prepared.leave_type,
         start_date=prepared.start_date,
@@ -209,9 +209,8 @@ def preview_leave_request(
         days=prepared.days,
         requested_days=prepared.requested_days,
         available_days=balance.available_days,
-        eligible=bool(eligibility["eligible"]),
-        reason=str(eligibility["reason"]),
-        calendar_note=str(eligibility.get("calendar_note", "")),
+        eligible=True,
+        reason="Zoho People will validate these dates when you submit.",
     )
 
 
@@ -226,7 +225,7 @@ def submit_leave_request(
         raise HTTPException(status_code=400, detail="Explicit confirmation is required")
     container = get_container(request)
     employee_id = _employee_id(request, credentials)
-    prepared, _balance, eligibility = _prepare_leave_request(body, container, employee_id)
+    prepared, _balance = _prepare_leave_request(body, container, employee_id)
     if body.expected_days is not None:
         try:
             expected_days = [day.to_domain() for day in body.expected_days]
@@ -235,17 +234,17 @@ def submit_leave_request(
         if expected_days != prepared.days:
             raise HTTPException(
                 status_code=409,
-                detail="The leave calendar changed. Review the updated dates and confirm again.",
+                detail="The selected leave dates changed. Review them and confirm again.",
             )
     elif body.days is not None:
         raise HTTPException(
             status_code=400,
-            detail="Preview and confirm the calculated leave dates before submitting.",
+            detail="Preview and confirm the selected leave dates before submitting.",
         )
-    if eligibility["eligible"] is not True:
-        raise HTTPException(status_code=422, detail=str(eligibility["reason"]))
     try:
         submitted = submit_prepared_leave_request(container, prepared)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return submitted

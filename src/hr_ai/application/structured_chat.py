@@ -17,18 +17,24 @@ OPERATIONS = {
     "leave.apply": "leave_request",
     "leave.cancel": "leave_request",
     "leave.balance": "leave_data",
+    "leave.eligibility": "leave_eligibility",
     "leave.history": "leave_data",
     "regularization.apply": "attendance_regularization",
+    "regularization.from_absences": "attendance_regularization",
     "regularization.history": "attendance_regularization",
     "request.status": "request_status",
     "attendance.absences": "attendance_status",
     "attendance.status": "attendance_status",
+    "holidays.list": "holidays",
     "profile.read": "profile_lookup",
     "profile.editable_fields": "profile_update",
     "profile.update": "profile_update",
     "policy.answer": "policy_qa",
+    "policy.files.list": "policy_documents",
+    "policy.files.import": "policy_documents",
     "welcome": "welcome",
     "out_of_scope": "out_of_scope",
+    "employee.other": "out_of_scope",
 }
 
 
@@ -42,6 +48,7 @@ class LeaveApplication(Operation):
     dates: list[date] = Field(default_factory=list, max_length=31)
     duration: LeaveDuration | None = None
     session: HalfDaySession | None = None
+    continue_draft: bool | None = None
 
 
 class RegularizationApplication(Operation):
@@ -107,11 +114,17 @@ class AttendanceAbsences(Operation):
 class SimpleOperation(Operation):
     operation: Literal[
         "leave.cancel",
+        "leave.eligibility",
+        "regularization.from_absences",
         "attendance.status",
+        "holidays.list",
         "profile.editable_fields",
         "policy.answer",
+        "policy.files.list",
+        "policy.files.import",
         "welcome",
         "out_of_scope",
+        "employee.other",
     ]
 
 
@@ -149,7 +162,6 @@ def interpret_request(
         "enabled_operations": operations,
         "organization_today": today.isoformat(),
         "leave_types": leave_types,
-        "unsupported_chat_application_types": ["optional_holiday"],
         "editable_profile_fields": editable_profile_fields(services),
         "context": context,
         "message": message,
@@ -160,12 +172,29 @@ def interpret_request(
         "Use attendance.absences to count or list absent days and identify dates for "
         "regularization. Give inclusive start_date and end_date, using Monday to Sunday for weeks. "
         "Distinguish history/status reads from new applications and cancellations. "
+        "Use leave.apply for a request to apply, even if the type or dates are missing. "
+        "Use leave.eligibility when the user asks whether their balance covers a duration. "
+        "Use leave.balance when they only ask for the balance. "
+        "Omit the type when unspecified. Use the keys in leave_types, never display names "
+        "or guessed keys. For example, 'casual' uses the key mapped to Casual Leave. "
+        "When a pending leave draft is supplied, interpret a reply such as 'casual' or "
+        "'first half' as that draft's missing detail. Set continue_draft to true for a "
+        "reply to a draft and false when starting a new application. Preserve other draft fields. "
+        "For a pending cancellation use leave.cancel when the message selects a reference or date. "
+        "Use regularization.from_absences when asked to apply for dates from an absence lookup. "
+        "Use holidays.list for public or optional holiday dates and optional holiday balances. "
+        "Use policy.answer for questions about the organization's HR policies, including "
+        "certification and bereavement policies. The application checks file availability. "
+        "Use policy.files.list to browse available policy files and policy.files.import "
+        "to select files to import. "
         "Use profile.read for the user's own profile or a supported field on it. "
         "Use profile.editable_fields for questions about which profile fields can be changed. "
         "For profile edits, use profile.update even if the field is unsupported so the app can "
         "explain permissions. Preserve the requested field, use canonical keys when known, "
         "and use the pending profile field for value replies. "
-        "Use out_of_scope for requests about another person's profile or unrelated topics. "
+        "Use employee.other for requests to view another employee's records or perform "
+        "an HR action on their behalf, including profile, leave and attendance. "
+        "Use out_of_scope for unrelated topics. "
         "Use only supplied facts. Omit missing or "
         "ambiguous details. Resolve unambiguous relative dates using organization_today; "
         "list each explicitly requested date. Use canonical leave keys and identify even an "

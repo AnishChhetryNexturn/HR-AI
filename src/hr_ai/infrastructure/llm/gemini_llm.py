@@ -6,6 +6,7 @@ from urllib.parse import quote
 import httpx
 
 from hr_ai.domain.errors import IntegrationError
+from hr_ai.infrastructure.observability.timing import timed_stage
 
 
 class GeminiLLM:
@@ -37,16 +38,17 @@ class GeminiLLM:
             raise ValueError(f"No Gemini model configured for role {role!r}") from exc
 
         try:
-            response = self._client.post(
-                f"{self._API_URL}/{quote(model, safe='')}:generateContent",
-                headers={"x-goog-api-key": self._api_key},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0},
-                },
-            )
-            response.raise_for_status()
-            payload = response.json()
+            with timed_stage(f"llm.gemini.{role}"):
+                response = self._client.post(
+                    f"{self._API_URL}/{quote(model, safe='')}:generateContent",
+                    headers={"x-goog-api-key": self._api_key},
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": 0},
+                    },
+                )
+                response.raise_for_status()
+                payload = response.json()
         except httpx.HTTPStatusError as exc:
             status_code = exc.response.status_code
             raise IntegrationError(

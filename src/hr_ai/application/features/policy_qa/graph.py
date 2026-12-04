@@ -1,4 +1,3 @@
-import logging
 import re
 from typing import Any
 
@@ -13,8 +12,6 @@ from hr_ai.application.runtime import RuntimeServices
 from hr_ai.domain.entities.policy import PolicyChunk
 from hr_ai.domain.entities.policy_document import PolicyDocument
 from hr_ai.domain.errors import IntegrationError
-
-logger = logging.getLogger(__name__)
 
 _GENERIC_FILE_TERMS = {
     "company",
@@ -95,6 +92,7 @@ class PolicyQAState(GraphState, total=False):
     draft: str
     verification_passed: bool
     citation_valid: bool
+    retried_answer: bool
     policy_catalog: list[PolicyDocument] | None
 
 
@@ -159,9 +157,16 @@ def build_graph(services: RuntimeServices) -> Any:
         template = (services.config_dir / "prompts" / "policy_answer.md").read_text(
             encoding="utf-8"
         )
+        retry_instruction = (
+            "\nThe previous draft failed verification. Give a shorter answer using only "
+            "explicit statements from the excerpts, with exact filename citations."
+            if state.get("retried_answer")
+            else ""
+        )
         draft = services.llm.generate(
             "answer",
-            f"{template}\nQUESTION: {state['message']}\nPOLICY_EXCERPTS:\n{evidence}",
+            f"{template}{retry_instruction}\nQUESTION: {state['message']}\n"
+            f"POLICY_EXCERPTS:\n{evidence}",
         )
         return {
             "draft": draft,
@@ -185,28 +190,12 @@ def build_graph(services: RuntimeServices) -> Any:
         return {"response": draft, "citations": citations}
 
     def refuse(state: PolicyQAState) -> dict[str, Any]:
-        chunks = state.get("retrieved_chunks", [])
-        if not state.get("relevant_chunks"):
-            stage = "relevance"
-        elif not state.get("verification_passed"):
-            stage = "verification"
-        elif not state.get("citation_valid"):
-            stage = "citation"
-        else:
-            stage = "unknown"
-        top_score = max((chunk.score for chunk in chunks), default=0.0)
-        logger.warning(
-            "Policy answer refused at %s stage (retrieved=%d, top_score=%.3f)",
-            stage,
-            len(chunks),
-            top_score,
-        )
         employee_id = state.get("employee_id")
         response = (
             _unavailable_policy_reason(
                 services, employee_id, state["message"], state.get("policy_catalog")
             )
-            if stage == "relevance" and employee_id
+            if not state.get("relevant_chunks") and employee_id
             else refusal_response(services)
         )
         return {"response": response, "citations": []}
@@ -219,6 +208,8 @@ def build_graph(services: RuntimeServices) -> Any:
     graph.add_node("citation_check", check_citations)
     graph.add_node("return_answer", return_answer)
     graph.add_node("refuse", refuse)
+    graph.add_node("retry_answer", lambda _: {"retried_answer": True})
+    graph.add_edge("retry_answer", "generate")
     graph.add_edge(START, "retrieve")
     graph.add_edge("retrieve", "relevance_gate")
     graph.add_conditional_edges(
@@ -234,8 +225,10 @@ def build_graph(services: RuntimeServices) -> Any:
             "return_answer"
             if state.get("verification_passed") and state.get("citation_valid")
             else "refuse"
+            if state.get("retried_answer")
+            else "retry_answer"
         ),
-        {"return_answer": "return_answer", "refuse": "refuse"},
+        {"return_answer": "return_answer", "retry_answer": "retry_answer", "refuse": "refuse"},
     )
     graph.add_edge("return_answer", END)
     graph.add_edge("refuse", END)

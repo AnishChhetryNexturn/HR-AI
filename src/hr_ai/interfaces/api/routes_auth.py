@@ -51,6 +51,7 @@ def auth_status(request: Request) -> AuthStatusResponse:
     return AuthStatusResponse(
         login_required=container.oauth_login is not None,
         authenticated=bool(employee_id),
+        employee_id=employee_id,
     )
 
 
@@ -72,7 +73,8 @@ def login(request: Request) -> RedirectResponse:
     return response
 
 
-@router.get("/auth/callback")
+@router.get("/auth/zoho/callback")
+@router.get("/auth/callback", include_in_schema=False)
 def callback(
     request: Request,
     code: str | None = None,
@@ -94,7 +96,8 @@ def callback(
         session_id = _oauth_login(request).complete_login(code, state)
     except PermissionError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
-    response = RedirectResponse("/", status_code=303)
+    home_url = str(get_container(request).settings.zoho.get("home_url", "/"))
+    response = RedirectResponse(home_url, status_code=303)
     response.set_cookie(
         "hr_ai_session",
         session_id,
@@ -119,6 +122,26 @@ def logout(
         oauth = get_container(request).oauth_login
         if oauth is not None:
             oauth.logout(session_id)
+    return _clear_session_cookie(request)
+
+
+@router.post("/auth/logout-everywhere", status_code=204)
+def logout_everywhere(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)] = None,
+) -> Response:
+    """Revoke all NexHR sessions belonging to the current OAuth session's employee."""
+    session_id = credentials.credentials if credentials else request.cookies.get("hr_ai_session")
+    if not session_id:
+        raise HTTPException(status_code=401, detail="Zoho sign-in is required")
+    try:
+        _oauth_login(request).logout_everywhere(session_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    return _clear_session_cookie(request)
+
+
+def _clear_session_cookie(request: Request) -> Response:
     response = Response(status_code=204)
     response.delete_cookie(
         "hr_ai_session",

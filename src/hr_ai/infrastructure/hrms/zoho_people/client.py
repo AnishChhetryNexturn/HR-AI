@@ -5,6 +5,7 @@ from typing import Protocol
 import httpx
 
 from hr_ai.domain.errors import IntegrationError, RequestRejectedError
+from hr_ai.infrastructure.observability.timing import timed_stage
 
 
 class ZohoTokenProvider(Protocol):
@@ -113,13 +114,14 @@ class ZohoPeopleClient:
         """Download a read-only file using the same signed-in employee token."""
         token = self.token_provider.get_access_token(employee_id)
         try:
-            response = self._client.get(
-                f"{self._people_url}{path}",
-                params=params,
-                headers={"Authorization": f"Zoho-oauthtoken {token}"},
-            )
-            response.raise_for_status()
-            return response.content
+            with timed_stage("zoho.people.download"):
+                response = self._client.get(
+                    f"{self._people_url}{path}",
+                    params=params,
+                    headers={"Authorization": f"Zoho-oauthtoken {token}"},
+                )
+                response.raise_for_status()
+                return response.content
         except httpx.HTTPStatusError as exc:
             raise IntegrationError(
                 f"Zoho People file download returned HTTP {exc.response.status_code}",
@@ -143,15 +145,16 @@ class ZohoPeopleClient:
     ) -> dict[str, object] | None:
         token = self.token_provider.get_access_token(employee_id)
         try:
-            response = self._client.request(
-                method,
-                f"{self._people_url}{path}",
-                params=params,
-                data=data,
-                headers={"Authorization": f"Zoho-oauthtoken {token}"},
-            )
-            response.raise_for_status()
-            payload = response.json()
+            with timed_stage(f"zoho.people.{method.lower()}"):
+                response = self._client.request(
+                    method,
+                    f"{self._people_url}{path}",
+                    params=params,
+                    data=data,
+                    headers={"Authorization": f"Zoho-oauthtoken {token}"},
+                )
+                response.raise_for_status()
+                payload = response.json()
         except httpx.HTTPStatusError as exc:
             error_code = self._provider_error_code(exc.response)
             code_hint = f" (Zoho code {error_code})" if error_code else ""

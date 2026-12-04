@@ -7,10 +7,13 @@ from pydantic import BaseModel, Field
 from hr_ai.domain.entities.leave import HalfDaySession, LeaveBalance, LeaveDay, LeaveDuration
 
 
-class ChatRequest(BaseModel):
+class ChatThread(BaseModel):
+    thread_id: str = Field(min_length=1)
+
+
+class ChatRequest(ChatThread):
     """Chat message or interrupt-resume payload."""
 
-    thread_id: str = Field(min_length=1)
     message: str | None = None
     resume_payload: Any | None = None
 
@@ -36,6 +39,7 @@ class AuthStatusResponse(BaseModel):
 
     login_required: bool
     authenticated: bool
+    employee_id: str | None = None
 
 
 class LeaveBalanceResponse(LeaveBalance):

@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from hr_ai.application.runtime import RuntimeServices
@@ -13,16 +14,16 @@ from hr_ai.domain.entities.leave import (
     LeaveDuration,
     LeaveRequest,
 )
-from hr_ai.domain.services.leave_calendar import (
-    apply_leave_calendar,
-    describe_nonworking_date,
-    leave_day_count,
-    uses_working_day_calendar,
+from hr_ai.domain.errors import (
+    ConflictError,
+    IntegrationError,
+    RequestRejectedError,
+    ValidationError,
 )
-from hr_ai.domain.services.leave_policy import (
-    reject_overlapping_leave,
-    validate_leave_request_policy,
-)
+from hr_ai.domain.services.leave_calendar import leave_day_count
+
+if TYPE_CHECKING:
+    from hr_ai.domain.entities.holiday import Holiday
 
 _DATE_PATTERN = re.compile(
     r"\b(?:"
@@ -131,7 +132,7 @@ def build_structured_leave_draft(
     details: LeaveApplication, services: RuntimeServices
 ) -> LeaveDraft:
     leave_type = details.leave_type
-    category = leave_type if leave_type in services.leave_rules.leave_categories else None
+    category = normalize_leave_type(leave_type, services)
     dates = sorted(set(details.dates))
     if not category and not dates:
         return LeaveDraft(
@@ -179,16 +180,10 @@ def parse_expected_leave_reply(
     """Read a short answer to the specific question in the current leave draft."""
     text = re.sub(r"[-_]", " ", message.strip().casefold().rstrip(".!?"))
     text = re.sub(r"\s+please$", "", text)
-    if awaiting in {"leave_type", "leave_type_or_dates"}:
-        mapping = services.settings.zoho.get("leave_type_names", {})
-        for category in services.leave_rules.leave_categories:
-            mapped = mapping.get(category) if isinstance(mapping, dict) else None
-            names = {category.replace("_", " ")}
-            if isinstance(mapped, str):
-                label = mapped.casefold()
-                names.update({label, label.removesuffix(" leave")})
-            if text in names:
-                return {"leave_type": category}
+    if awaiting in {"leave_type", "leave_type_or_dates"} and (
+        category := normalize_leave_type(text, services)
+    ):
+        return {"leave_type": category}
     if awaiting == "leave_session":
         if text in {"first half", "morning", "first"}:
             return {"duration": "half_day", "session": "first_half"}
@@ -216,6 +211,22 @@ def parse_expected_leave_reply(
         if dates and not invalid and len(dates) <= 31:
             return {"dates": [day.isoformat() for day in dates]}
     return {}
+
+
+def normalize_leave_type(value: str | None, services: RuntimeServices) -> str | None:
+    if not value:
+        return None
+    text = " ".join(re.sub(r"[-_]", " ", value.casefold()).split())
+    mapping = services.settings.zoho.get("leave_type_names", {})
+    for category in services.leave_rules.leave_categories:
+        label = mapping.get(category) if isinstance(mapping, dict) else None
+        names = {category.replace("_", " ")}
+        if isinstance(label, str):
+            normalized = " ".join(label.casefold().split())
+            names.update({normalized, normalized.removesuffix(" leave")})
+        if text in names:
+            return category
+    return None
 
 
 def looks_like_leave_follow_up(message: str, services: RuntimeServices) -> bool:
@@ -276,7 +287,6 @@ def _leave_type_options(services: RuntimeServices) -> str:
         if isinstance(mappings, dict)
         else category.replace("_", " ").title()
         for category in services.leave_rules.leave_categories
-        if category != "optional_holiday"
     ]
     return ", ".join(names)
 
@@ -393,6 +403,40 @@ def _parse_one_date(value: str, default_year: int) -> date | None:
     return None
 
 
+class OptionalHolidayDateError(ValueError):
+    """The selected dates do not match the employee's optional holiday calendar."""
+
+
+def _validate_optional_holiday_dates(
+    services: RuntimeServices, employee_id: str, dates: list[date]
+) -> None:
+    years = sorted({day.year for day in dates})
+    holidays: set[Holiday] = set()
+    for year in years:
+        start, end = date(year, 1, 1), date(year, 12, 31)
+        holidays.update(
+            holiday
+            for holiday in services.leave_repo.list_holidays(employee_id, start, end)
+            if holiday.optional and start <= holiday.day <= end
+        )
+
+    unavailable = sorted(set(dates) - {holiday.day for holiday in holidays})
+    if not unavailable:
+        return
+    selected = ", ".join(day.isoformat() for day in unavailable)
+    heading = f"These dates are outside your optional holiday calendar: {selected}."
+    if not holidays:
+        period = ", ".join(str(year) for year in years)
+        raise OptionalHolidayDateError(
+            f"{heading} Zoho People lists no optional holidays for you in {period}."
+        )
+    options = "\n".join(
+        f"- {holiday.day.isoformat()} · {holiday.name}"
+        for holiday in sorted(holidays, key=lambda item: (item.day, item.name))
+    )
+    raise OptionalHolidayDateError(f"{heading}\n\nChoose a date from this list:\n\n{options}")
+
+
 def prepare_leave_request(
     services: RuntimeServices,
     employee_id: str,
@@ -402,8 +446,8 @@ def prepare_leave_request(
     *,
     start_date: date | None = None,
     end_date: date | None = None,
-) -> tuple[LeaveRequest, LeaveBalance, dict[str, str | bool | float]]:
-    """Apply configured calendar and balance rules before asking for confirmation."""
+) -> tuple[LeaveRequest, LeaveBalance]:
+    """Prepare the selected dates and show the current balance before confirmation."""
     normalized_type = leave_type.strip()
     if not normalized_type:
         raise ValueError("Choose a leave type.")
@@ -419,46 +463,17 @@ def prepare_leave_request(
     ):
         raise ValueError("Every selected leave date must be within the requested date range.")
 
-    rule = services.leave_rules.leave_categories.get(normalized_type)
-    if rule is None:
+    if normalized_type not in services.leave_rules.leave_categories:
         raise ValueError(f"Leave type {normalized_type!r} is not configured.")
-    mappings = services.settings.zoho.get("leave_type_names", {})
-    mapped_type_value = mappings.get(normalized_type) if isinstance(mappings, dict) else None
-    mapped_type = mapped_type_value if isinstance(mapped_type_value, str) else normalized_type
-    has_quotas = any(
-        limit is not None
-        for limit in (rule.max_days_per_month, rule.max_days_per_week, rule.max_days_per_year)
-    )
-    existing_requests = services.leave_repo.get_requests(employee_id)
-    historical_dates = [
-        value
-        for request in existing_requests
-        if has_quotas
-        for value in (request.start_date, request.end_date)
-    ]
-    tracking_start = min([request_start, *historical_dates])
-    tracking_end = max([request_end, *historical_dates])
-    holidays = (
-        services.leave_repo.get_holidays(employee_id, tracking_start, tracking_end)
-        if uses_working_day_calendar(mapped_type)
-        else set()
-    )
-    chargeable_days = apply_leave_calendar(selected_days, mapped_type, holidays)
-    requested_days = float(leave_day_count(chargeable_days))
-    validate_leave_request_policy(
-        rule=rule,
-        leave_type=normalized_type,
-        display_name=mapped_type,
-        requested_days=chargeable_days,
-        existing_requests=existing_requests,
-        holidays=holidays,
-        today=_organization_today(services),
-    )
+    if normalized_type == "optional_holiday":
+        _validate_optional_holiday_dates(services, employee_id, dates)
+    requested_days = float(leave_day_count(selected_days))
     balance = services.leave_repo.get_balance(employee_id, normalized_type)
-    eligibility = services.eligibility.evaluate(balance, requested_days)
-    if eligibility["eligible"] is True:
-        reject_overlapping_leave(
-            chargeable_days, existing_requests, mappings if isinstance(mappings, dict) else {}
+    if requested_days > balance.available_days:
+        raise ValueError(
+            f"You don't have sufficient leave balance for this request. "
+            f"You requested {requested_days:g} day(s) and have "
+            f"{balance.available_days:g} day(s) available."
         )
     prepared = LeaveRequest(
         employee_id=employee_id,
@@ -467,27 +482,34 @@ def prepare_leave_request(
         end_date=request_end,
         requested_days=requested_days,
         reason=reason.strip() if reason and reason.strip() else None,
-        days=chargeable_days,
+        days=selected_days,
     )
-    if uses_working_day_calendar(mapped_type):
-        charged = {day.leave_date for day in chargeable_days}
-        excluded = sorted(set(dates) - charged)
-        included = sorted(day for day in charged if day.weekday() >= 5 or day in holidays)
-        notes = []
-        if excluded:
-            labels = ", ".join(describe_nonworking_date(day, holidays) for day in excluded)
-            notes.append(f"Excluded from this request: {labels}.")
-        if included:
-            labels = ", ".join(describe_nonworking_date(day, holidays) for day in included)
-            notes.append(f"Charged under the leave calendar rules: {labels}.")
-        if notes:
-            eligibility["calendar_note"] = " ".join(notes)
-    return prepared, balance, eligibility
+    return prepared, balance
 
 
 def submit_leave_request(services: RuntimeServices, prepared: LeaveRequest) -> LeaveRequest:
     """Submit an already-previewed leave request and audit the confirmed write."""
-    submitted = services.leave_repo.create_request(prepared)
+    try:
+        submitted = services.leave_repo.create_request(prepared)
+    except (ValidationError, ConflictError) as exc:
+        raise type(exc)(_explain_zoho_rejection(services, str(exc))) from exc
+    except IntegrationError as exc:
+        if not isinstance(exc, RequestRejectedError) and exc.status_code not in {
+            400,
+            401,
+            403,
+            409,
+            422,
+            429,
+        }:
+            raise
+        code = exc.provider_code or (f"HTTP {exc.status_code}" if exc.status_code else "")
+        facts = (
+            f"Zoho rejected the request with code {code}."
+            if code
+            else "Zoho rejected the request without providing a reason."
+        )
+        raise ValidationError(_explain_zoho_rejection(services, facts)) from exc
     services.auditor.record(
         AuditEvent(
             employee_id=prepared.employee_id,
@@ -501,3 +523,21 @@ def submit_leave_request(services: RuntimeServices, prepared: LeaveRequest) -> L
         )
     )
     return submitted
+
+
+def _explain_zoho_rejection(services: RuntimeServices, facts: str) -> str:
+    """Explain a confirmed provider rejection without sending employee data to the model."""
+    try:
+        answer = services.llm.generate(
+            "answer",
+            "Explain the following Zoho People leave rejection in one or two plain sentences. "
+            "Use only the supplied facts or the literal meaning of the error code. "
+            "If the exact rule is unknown, say so. Never invent a policy, claim leave was "
+            "submitted, or suggest bypassing a rule. Keep any error code unchanged.\n"
+            f"Zoho rejection facts: {facts}",
+        ).strip()
+    except (IntegrationError, RuntimeError, ValueError):
+        answer = ""
+    if not answer or len(answer) > 500 or answer.startswith("Welcome."):
+        answer = facts
+    return f"{answer} Check the request details in Zoho People before trying again."

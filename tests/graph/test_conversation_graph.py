@@ -9,8 +9,11 @@ from hr_ai.application.features.leave_request.tools import parse_leave_draft
 from hr_ai.application.features.policy_qa.graph import build_graph as build_policy_qa_graph
 from hr_ai.application.graph.main_graph import build_main_graph
 from hr_ai.container import build_container
+from hr_ai.domain.entities.holiday import Holiday
+from hr_ai.domain.entities.leave import LeaveBalance
 from hr_ai.domain.entities.policy import PolicyChunk
 from hr_ai.domain.entities.policy_document import PolicyDocument
+from hr_ai.domain.errors import NotFoundError
 from hr_ai.infrastructure.llm.fake_llm import FakeLLM
 from hr_ai.infrastructure.persistence.sqlite_employee_policy_store import SQLiteEmployeePolicyStore
 from hr_ai.settings import Settings
@@ -34,6 +37,27 @@ def test_routes_policy_question_with_citation(zoho_policy_catalog) -> None:
     )
     assert result["intent"] == "policy_qa"
     assert "ml_pl.md" in result["response"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "update the phone number of anish chhetry",
+        "show Priya's attendance",
+        "apply leave on behalf of another employee",
+        "show the leave balance for employee 42",
+    ],
+)
+def test_other_employee_requests_get_explicit_permission_message(message: str) -> None:
+    container = make_container()
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": message},
+        {"configurable": {"thread_id": "other-employee"}},
+    )
+    assert result["intent"] == "out_of_scope"
+    assert "another employee's details" in result["response"]
+    assert "is not permitted" in result["response"]
+    assert not container.llm.calls
 
 
 def test_out_of_scope_request_is_refused() -> None:
@@ -101,7 +125,13 @@ def test_policy_answer_without_exact_citation_is_refused(zoho_policy_catalog) ->
     )
     assert result["citations"] == []
     assert "supported HR topics" in result["response"]
-    assert [role for role, _ in container.llm.calls] == ["router", "answer", "verifier"]
+    assert [role for role, _ in container.llm.calls] == [
+        "router",
+        "answer",
+        "verifier",
+        "answer",
+        "verifier",
+    ]
 
 
 def test_policy_answer_rejected_by_verifier_is_refused(zoho_policy_catalog) -> None:
@@ -330,6 +360,23 @@ def test_general_leave_question_identifies_unimported_leave_policy(tmp_path: Pat
     assert result["citations"] == []
 
 
+def test_first_turn_leave_policy_retries_failed_verification(zoho_policy_catalog, monkeypatch):
+    container = zoho_policy_catalog(make_container({"router": "out_of_scope"}), imported=True)
+    verdicts = iter([False, True])
+    monkeypatch.setattr(
+        "hr_ai.application.features.policy_qa.graph.verify_answer", lambda *_: next(verdicts)
+    )
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": "tell me about leave policy"},
+        {"configurable": {"thread_id": "first-turn-leave-policy"}},
+    )
+    assert result["intent"] == "policy_qa"
+    assert "leave.md" in result["citations"]
+    prompts = [prompt for role, prompt in container.llm.calls if role == "answer"]
+    assert len(prompts) == 2
+    assert "previous draft failed verification" in prompts[1]
+
+
 def test_policy_answer_with_unrecognized_verdict_is_refused(zoho_policy_catalog) -> None:
     container = zoho_policy_catalog(
         make_container({"answer": "The policy provides leave. [ml_pl.md]", "verifier": "probably"}),
@@ -342,6 +389,26 @@ def test_policy_answer_with_unrecognized_verdict_is_refused(zoho_policy_catalog)
     )
     assert result["citations"] == []
     assert "supported HR topics" in result["response"]
+
+
+def test_certification_question_reaches_policy_lookup(tmp_path: Path) -> None:
+    container = make_container({"router": "out_of_scope"})
+    container.settings.adapters["llm_provider"] = "gemini"
+    container.employee_policy_store = SQLiteEmployeePolicyStore(tmp_path / "policy.sqlite3")
+    document = PolicyDocument(
+        document_id="certification",
+        name="NexTurn_Certification_Policy_India.pdf",
+        source="zoho_people",
+        updated_at=datetime.now(UTC),
+    )
+    container.policy_document_source = SimpleNamespace(list_documents=lambda _: [document])
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": "tell me about certification policy"},
+        {"configurable": {"thread_id": "certification-policy-routing"}},
+    )
+    assert result["intent"] == "policy_qa"
+    assert document.name in result["response"]
+    assert "haven't been imported yet" in result["response"]
 
 
 def test_core_feature_plugins_run_with_mock_data() -> None:
@@ -452,10 +519,64 @@ def test_common_greetings_get_welcome_and_capabilities_without_llm_routing() -> 
         assert result["intent"] == "welcome"
         first_name = container.employee_repo.get_employee("E1001").name.split()[0]
         assert result["response"].startswith(f"Hi, **{first_name}**!")
-        assert "answer HR policy questions" in result["response"]
+        assert "answer HR policy questions" not in result["response"]
+        assert "**Holidays**" in result["response"]
         assert "What would you like help with?" in result["response"]
 
     assert container.llm.calls == []
+
+
+def test_optional_holiday_lookup_filters_public_holidays() -> None:
+    container = make_container()
+
+    def list_holidays(employee_id: str, start: date, end: date) -> list[Holiday]:
+        assert employee_id == "E1001"
+        assert (start, end) == (date(2027, 2, 1), date(2027, 2, 28))
+        return [
+            Holiday(date(2027, 2, 5), "Public Holiday", optional=False),
+            Holiday(date(2027, 2, 8), "Optional Holiday", optional=True),
+        ]
+
+    container.leave_repo.list_holidays = list_holidays
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": "List optional holidays in February 2027"},
+        {"configurable": {"thread_id": "optional-holidays"}},
+    )
+    assert result["intent"] == "holidays"
+    assert "2027-02-08" in result["response"]
+    assert "2027-02-05" not in result["response"]
+
+
+@pytest.mark.parametrize("year_phrase", ["for year 2026", "of 2026", "2026"])
+def test_optional_holiday_lookup_uses_full_requested_year(year_phrase: str) -> None:
+    container = make_container()
+
+    def list_holidays(employee_id: str, start: date, end: date) -> list[Holiday]:
+        assert employee_id == "E1001"
+        assert (start, end) == (date(2026, 1, 1), date(2026, 12, 31))
+        return [Holiday(date(2026, 2, 8), "Optional Holiday", optional=True)]
+
+    container.leave_repo.list_holidays = list_holidays
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": f"Show me the list of optional holidays {year_phrase}"},
+        {"configurable": {"thread_id": "optional-holidays-year"}},
+    )
+    assert "2026-01-01 through 2026-12-31" in result["response"]
+    assert "2026-02-08" in result["response"]
+
+
+def test_optional_holiday_lookup_asks_to_correct_incomplete_year() -> None:
+    container = make_container()
+
+    def list_holidays(*args) -> list[Holiday]:
+        pytest.fail("An incomplete year must be clarified before looking up holidays")
+
+    container.leave_repo.list_holidays = list_holidays
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": "Show me the list of optional holidays of 226"},
+        {"configurable": {"thread_id": "optional-holidays-invalid-year"}},
+    )
+    assert "Enter a four-digit year" in result["response"]
 
 
 def test_leave_eligibility_response_uses_plain_language() -> None:
@@ -468,6 +589,25 @@ def test_leave_eligibility_response_uses_plain_language() -> None:
     assert result["intent"] == "leave_eligibility"
     assert "enough Earned Leave for 2 day(s)" in result["response"]
     assert not result["response"].startswith("{")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Am I eligible for 20 days of earned leave?",
+        "Can you check if I have enough earned leave for a 20-day request?",
+    ],
+)
+def test_personal_leave_eligibility_does_not_route_to_policy_search(message: str) -> None:
+    container = make_container({"router": '{"operation":"policy.answer"}'})
+    container.settings.adapters["llm_provider"] = "gemini"
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": message},
+        {"configurable": {"thread_id": "personal-eligibility"}},
+    )
+    assert result["intent"] == "leave_eligibility"
+    assert "don't have enough Earned Leave for 20 day(s)" in result["response"]
+    assert [role for role, _prompt in container.llm.calls] == ["router"]
 
 
 def test_chat_leave_parser_handles_abbreviated_month_ranges() -> None:
@@ -603,13 +743,47 @@ def test_gemini_structured_draft_keeps_date_for_leave_type_follow_up(monkeypatch
     before = len(container.leave_repo.get_requests("E1001"))
 
     assert result["awaiting_detail"] == "leave_type"
-    container.llm.scripted["router"] = '{"operation":"out_of_scope"}'
+    container.llm.scripted["router"] = (
+        '{"operation":"leave.apply","leave_type":"Casual Leave","continue_draft":true}'
+    )
     graph.invoke({"message": "casual"}, config)
     preview = graph.get_state(config).tasks[0].interrupts[0].value
     assert preview["kind"] == "leave_request_confirmation"
     assert preview["start_date"] == "2026-11-30"
-    assert len(container.llm.calls) == 1
+    assert preview["leave_type"] == "Casual Leave"
+    assert len(container.llm.calls) == 2
     assert len(container.leave_repo.get_requests("E1001")) == before
+
+
+def test_model_leave_draft_recovers_from_unavailable_type() -> None:
+    container = make_container(
+        {"router": '{"operation":"leave.apply","leave_type":"leave","dates":["2026-12-04"]}'}
+    )
+    container.settings.adapters["llm_provider"] = "gemini"
+    get_balance = container.leave_repo.get_balance
+
+    def balance(employee_id, leave_type):
+        if leave_type == "personal":
+            raise NotFoundError("Casual leave is unavailable")
+        return get_balance(employee_id, leave_type)
+
+    container.leave_repo.get_balance = balance
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "leave-type-recovery"}}
+    initial = graph.invoke({"employee_id": "E1001", "message": "apply leave for 4 dec"}, config)
+    assert "Which leave type" in initial["response"]
+    assert "don't support" not in initial["response"]
+
+    container.llm.scripted["router"] = '{"operation":"leave.apply","leave_type":"casual"}'
+    missing = graph.invoke({"message": "casual"}, config)
+    assert "**Casual Leave** isn't available" in missing["response"]
+    assert "Choose from Casual Leave" not in missing["response"]
+
+    container.llm.scripted["router"] = '{"operation":"leave.apply","leave_type":"Earned Leave"}'
+    graph.invoke({"message": "earned"}, config)
+    preview = graph.get_state(config).tasks[0].interrupts[0].value
+    assert preview["leave_type"] == "Earned Leave"
+    assert preview["start_date"] == "2026-12-04"
 
 
 def test_gemini_structured_draft_rejects_invalid_calendar_date(monkeypatch) -> None:
@@ -647,13 +821,33 @@ def test_gemini_structured_profile_edit_keeps_value_and_requires_confirmation() 
     assert container.employee_repo.get_employee("E1001") == before
 
 
-def test_optional_holiday_application_is_unavailable_in_chat() -> None:
+def test_optional_holiday_application_reaches_confirmation_in_chat() -> None:
     container = make_container()
+
+    def list_holidays(employee_id: str, start: date, end: date) -> list[Holiday]:
+        assert employee_id == "E1001"
+        assert (start, end) == (date(2027, 1, 1), date(2027, 12, 31))
+        return [
+            Holiday(date(2027, 2, 5), "Public Holiday", optional=False),
+            Holiday(date(2027, 2, 8), "Optional Holiday", optional=True),
+        ]
+
+    container.leave_repo.list_holidays = list_holidays
+    container.leave_repo.get_balance = lambda employee_id, leave_type: LeaveBalance(
+        employee_id=employee_id, leave_type=leave_type, available_days=2
+    )
     graph = build_main_graph(container)
-    config = {"configurable": {"thread_id": "optional-holiday-disabled"}}
-    result = graph.invoke({"employee_id": "E1001", "message": "Apply for leave tomorrow"}, config)
-    assert "Optional Holiday" not in result["response"]
-    for message in ("optional holiday", "Can you apply for Optional Holiday tomorrow?"):
-        result = graph.invoke({"message": message}, config)
-        assert "I don't support applying for **Optional Holiday**" in result["response"]
-        assert not graph.get_state(config).tasks
+    config = {"configurable": {"thread_id": "optional-holiday-application"}}
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "Apply for leave on 2027-02-05"}, config
+    )
+    assert "Optional Holiday" in result["response"]
+    rejected = graph.invoke({"message": "optional holiday"}, config)
+    assert "2027-02-08 · Optional Holiday" in rejected["response"]
+    assert "Public Holiday" not in rejected["response"]
+    assert not graph.get_state(config).tasks
+    graph.invoke({"message": "2027-02-08"}, config)
+    preview = graph.get_state(config).tasks[0].interrupts[0].value
+    assert preview["kind"] == "leave_request_confirmation"
+    assert preview["leave_type"] == "Optional Holiday"
+    assert preview["start_date"] == "2027-02-08"

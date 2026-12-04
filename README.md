@@ -157,11 +157,11 @@ for the employee dashboard and chat UI, or `/docs` for interactive API docs.
 The test command in the Quickstart assumes the mock test configuration described
 under [Running tests](#running-tests). If local configuration selects Zoho
 adapters, use those test overrides instead.
-For Zoho OAuth, use the same host throughout sign-in: the browser URL, the
-registered redirect URI, and `HR_AI_ZOHO_REDIRECT_URI` must match exactly.
-The default callback is `http://localhost:8000/auth/callback`. If you use
-`127.0.0.1` instead, set the environment variable and register that exact URI
-with Zoho.
+For the two-port local setup, run `python scripts/run_local.py` from the
+repository root. Open `http://localhost:3000`. The same server receives the
+Zoho callback at `http://localhost:8000/auth/zoho/callback` so the login state
+and session are shared between both ports. Register that exact callback URL with
+Zoho and use `localhost` consistently for the browser and callback host.
 `GET /health` checks liveness and `POST /chat` accepts a `thread_id` and
 `message`. The default mock
 authenticator uses employee `E1001`. Run `hr-ai-chat` (or
@@ -209,18 +209,11 @@ Set `HR_AI_CORS_ORIGINS` to a comma-separated list of browser origins when a
 separate demo frontend calls the API.
 
 The leave page and chat assistant let employees request individual full- or half-day dates and
-select first- or second-half sessions. Earned and casual leave are evaluated
-against the Zoho holiday calendar and weekends; casual leave may include
-non-working dates between requested working days. The app previews the final
-chargeable dates and rechecks them before submission. If the holiday calendar
-or balance changes, review and confirm the updated preview. Submitted requests
-are read back from Zoho to verify their dates and half-day sessions.
-Earned leave requires seven days' notice and is limited to ten days per calendar
-month. Casual leave requires one day's notice, with late requests allowed only
-within seven days after the leave date, and is limited to two days per calendar
-week. Compensatory leave is limited to twelve days per year. Zoho People remains
-the source of available balances, accrual, carry-forward, and manager-released
-compensatory leave.
+select first- or second-half sessions. The preview shows the selected dates and
+current balance. Zoho People determines eligibility, notice, quotas, overlaps, and
+calendar rules at submission. Confirmed requests are read back to verify their
+saved dates and half-day sessions. When Zoho rejects a request, the assistant
+uses the provider error to explain the rejection.
 
 ## Common commands
 
@@ -242,6 +235,19 @@ files and stages those fixes with the commit. If a change bypasses the hook or
 was created before the hook was installed, run `make format` and then `make
 lint`. CI deliberately checks formatting rather than silently rewriting files,
 so run `make lint` locally before pushing.
+
+## Measuring chat latency
+
+Set `HR_AI_LOGGING__LATENCY=true` in `.env` and restart the server. At `INFO`
+log level, each `POST /chat` gets a random request ID shared by its timing lines.
+Compare `chat.total`, authentication, checkpoint reads, and the workflow. The
+workflow includes any Gemini or Ollama calls (labeled by role) and Zoho API
+calls. Authentication can include token loading and a Zoho refresh. These
+durations overlap, so don't add parent and child stages together.
+
+Timing lines omit prompts, employee and thread IDs, tokens, and API URLs.
+They measure server time for the chat response, excluding browser rendering and
+dashboard refresh requests. Set the flag to `false` to disable the timing logs.
 
 ## Running tests
 
@@ -279,13 +285,14 @@ organization for local testing:
 
 1. Register a Zoho OAuth client in the appropriate Zoho data center and add
    the exact redirect URI you will use. For the default local setup, use
-   `http://localhost:8000/auth/callback`.
+   `http://localhost:8000/auth/zoho/callback`.
 2. Edit the untracked `.env` file: replace its `HR_AI_AUTH_MODE=mock` entry and
    add the Zoho client ID and secret:
 
    ```dotenv
    HR_AI_AUTH_MODE=zoho_accounts
-   HR_AI_ZOHO_REDIRECT_URI=http://localhost:8000/auth/callback
+   HR_AI_HOME_URL=http://localhost:3000
+   HR_AI_ZOHO_REDIRECT_URI=http://localhost:8000/auth/zoho/callback
    HR_AI_ZOHO_CLIENT_ID=your-client-id
    HR_AI_ZOHO_CLIENT_SECRET=your-client-secret
    HR_AI_ADAPTERS__EMPLOYEE_REPO=zoho_people
@@ -311,14 +318,25 @@ organization for local testing:
    Do not guess leave-type mappings.
    A leave rule with `entitlement_days: null` trusts Zoho's available balance
    as the request limit instead of applying a separate local entitlement cap.
-4. Start the server and open `http://localhost:8000`; employees sign in through
+4. Run `python scripts/run_local.py` and open `http://localhost:3000`. Employees sign in through
    their own Zoho Accounts. The Attendance page displays today's punches and the
    attendance summary. Use Regularization to correct missed punches.
-   Conversational leave requests show chargeable dates and balance before
+   Conversational leave requests show selected dates and balance before
    requiring confirmation. Do not paste credentials or employee data into chat.
 
-The app keeps Zoho tokens and login sessions in process memory; users must sign
-in again after a restart. This is for local demos only, not public hosting.
+With `HR_AI_DATABASE_MODE=postgres`, Zoho sign-in stores encrypted access and
+refresh tokens in the `zoho_oauth_sessions` table. Set
+`HR_AI_ZOHO_TOKEN_ENCRYPTION_KEY` to a Fernet key and keep the same key across
+restarts and app instances. Generate a key locally with
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+Keep the key in your environment or secret manager. Changing it requires users
+to sign in again.
+
+Existing browser sessions remain valid across restarts until their configured
+expiry (eight hours by default) or logout. Logout deletes the current session
+row. Expired rows cannot authenticate and are deleted on subsequent sign-ins
+or when their session credential is presented. Memory mode stores sessions in
+process memory, so users sign in again after a restart.
 Profile updates, leave requests, and attendance regularization require explicit
 confirmation before writes to Zoho.
 

@@ -28,9 +28,11 @@ gemini:
 zoho:
   accounts_url: ${HR_AI_ZOHO_ACCOUNTS_URL:-https://accounts.zoho.in}
   people_url: ${HR_AI_ZOHO_PEOPLE_URL:-https://people.zoho.in}
-  redirect_uri: ${HR_AI_ZOHO_REDIRECT_URI:-http://localhost:8000/auth/callback}
+  redirect_uri: ${HR_AI_ZOHO_REDIRECT_URI:-http://localhost:8000/auth/zoho/callback}
+  home_url: ${HR_AI_HOME_URL:-/}
   client_id: ${HR_AI_ZOHO_CLIENT_ID:-}
   client_secret: ${HR_AI_ZOHO_CLIENT_SECRET:-}
+  token_encryption_key: ${HR_AI_ZOHO_TOKEN_ENCRYPTION_KEY:-}
   oauth_state_ttl_seconds: 300
   session_ttl_seconds: 28800
   scopes: ${HR_AI_ZOHO_SCOPES:-AaaServer.profile.READ,ZOHOPEOPLE.forms.READ,ZOHOPEOPLE.forms.UPDATE,ZOHOPEOPLE.leave.READ,ZOHOPEOPLE.leave.CREATE,ZOHOPEOPLE.leave.UPDATE,ZOHOPEOPLE.attendance.ALL,ZOHOPEOPLE.files.ALL}
@@ -106,6 +108,7 @@ features:
   leave_request: true
   attendance_action: false
   attendance_status: true
+  holidays: true
   attendance_regularization: true
   request_status: true
   profile_lookup: true
@@ -115,6 +118,7 @@ features:
   out_of_scope: true
 logging:
   level: INFO
+  latency: false
   mask_pii: true
   pii_patterns:
     - \b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b

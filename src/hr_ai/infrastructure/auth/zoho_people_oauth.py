@@ -2,21 +2,32 @@
 
 import json
 import time
-from dataclasses import dataclass
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import replace
 from secrets import token_urlsafe
+from time import time as epoch_time
 from urllib.parse import urlencode
 
 import httpx
 
+from hr_ai.domain.ports.oauth_session_store import OAuthSessionStore, OAuthTokens
+from hr_ai.infrastructure.observability.timing import timed_stage
+from hr_ai.infrastructure.persistence.memory_oauth_sessions import MemoryOAuthSessionStore
 
-@dataclass
-class _EmployeeTokens:
-    employee_id: str
-    email: str
-    record_id: str
-    access_token: str
-    refresh_token: str
-    expires_at: float
+_request_tokens: ContextVar[dict[tuple[object, str], OAuthTokens] | None] = ContextVar(
+    "zoho_request_tokens", default=None
+)
+
+
+@contextmanager
+def zoho_token_request_scope() -> Iterator[None]:
+    scope = _request_tokens.set({})
+    try:
+        yield
+    finally:
+        _request_tokens.reset(scope)
 
 
 class ZohoPeopleOAuthAuthenticator:
@@ -33,6 +44,8 @@ class ZohoPeopleOAuthAuthenticator:
         oauth_state_ttl_seconds: int,
         session_ttl_seconds: int,
         client: httpx.Client | None = None,
+        *,
+        session_store: OAuthSessionStore | None = None,
     ) -> None:
         if not client_id or not client_secret:
             raise ValueError("Zoho OAuth client ID and secret must be configured")
@@ -50,8 +63,9 @@ class ZohoPeopleOAuthAuthenticator:
         self._session_ttl_seconds = session_ttl_seconds
         self._client = client or httpx.Client(timeout=20.0)
         self._states: dict[str, float] = {}
-        self._sessions: dict[str, tuple[str, float]] = {}
-        self._employees: dict[str, _EmployeeTokens] = {}
+        self._session_store = (
+            session_store if session_store is not None else MemoryOAuthSessionStore()
+        )
 
     def begin_login(self) -> tuple[str, str]:
         """Create a short-lived OAuth state and return the Zoho authorization URL."""
@@ -114,17 +128,19 @@ class ZohoPeopleOAuthAuthenticator:
 
         record_id, employee_id = self._find_employee(email.strip(), access_token)
         session_id = token_urlsafe(32)
-        self._employees[employee_id] = _EmployeeTokens(
-            employee_id=employee_id,
-            email=email.strip(),
-            record_id=record_id,
-            access_token=access_token,
-            refresh_token=refresh_token,
-            expires_at=time.monotonic() + lifetime,
-        )
-        self._sessions[session_id] = (
+        now = epoch_time()
+        self._session_store.create(
+            session_id,
             employee_id,
-            time.monotonic() + self._session_ttl_seconds,
+            now + self._session_ttl_seconds,
+            OAuthTokens(
+                email=email.strip(),
+                record_id=record_id,
+                access_token=access_token,
+                refresh_token=refresh_token,
+                expires_at=now + lifetime,
+            ),
+            now=now,
         )
         return session_id
 
@@ -132,43 +148,51 @@ class ZohoPeopleOAuthAuthenticator:
         """Resolve an opaque app session to its verified Zoho employee ID."""
         if not credential:
             raise PermissionError("Zoho sign-in is required")
-        session = self._sessions.get(credential)
-        if session is None:
-            raise PermissionError("Zoho session is invalid or expired")
-        employee_id, expires_at = session
-        if expires_at <= time.monotonic():
-            self.logout(credential)
+        with timed_stage("zoho.session.resolve"):
+            employee_id = self._session_store.resolve(credential, epoch_time())
+        if employee_id is None:
             raise PermissionError("Zoho session is invalid or expired")
         self.get_access_token(employee_id)
         return employee_id
 
     def logout(self, session_id: str) -> None:
-        """Invalidate an app session and discard its in-memory Zoho tokens if unused."""
-        session = self._sessions.pop(session_id, None)
-        employee_id = session[0] if session else None
-        if employee_id is not None and all(
-            active_employee != employee_id
-            for active_employee, _expires_at in self._sessions.values()
-        ):
-            self._employees.pop(employee_id, None)
+        """Invalidate the app session and remove its stored credentials."""
+        self._session_store.delete(session_id)
+
+    def logout_everywhere(self, session_id: str) -> None:
+        if not self._session_store.delete_employee_sessions(session_id, epoch_time()):
+            raise PermissionError("Zoho session is invalid or expired")
 
     def get_access_token(self, employee_id: str) -> str:
         """Return a live Zoho access token, refreshing it when close to expiry."""
-        try:
-            employee = self._employees[employee_id]
-        except KeyError as exc:
-            raise PermissionError("Zoho employee session is unavailable") from exc
-        if employee.expires_at > time.monotonic() + 60:
-            return employee.access_token
-        token_data = self._post_form(
-            f"{self._accounts_url}/oauth/v2/token",
-            {
-                "grant_type": "refresh_token",
-                "client_id": self._client_id,
-                "client_secret": self._client_secret,
-                "refresh_token": employee.refresh_token,
-            },
-        )
+        return self._employee_tokens(employee_id, refresh=True).access_token
+
+    def _employee_tokens(self, employee_id: str, *, refresh: bool = False) -> OAuthTokens:
+        cache = _request_tokens.get()
+        key = (self, employee_id)
+        now = epoch_time()
+        cached = cache.get(key) if cache is not None else None
+        if cached is not None and (not refresh or cached.expires_at > now + 60):
+            return cached
+        with timed_stage("zoho.session.tokens"):
+            tokens = self._session_store.tokens(
+                employee_id, now, self._refresh if refresh else None
+            )
+        if cache is not None:
+            cache[key] = tokens
+        return tokens
+
+    def _refresh(self, employee: OAuthTokens) -> OAuthTokens:
+        with timed_stage("zoho.oauth.refresh"):
+            token_data = self._post_form(
+                f"{self._accounts_url}/oauth/v2/token",
+                {
+                    "grant_type": "refresh_token",
+                    "client_id": self._client_id,
+                    "client_secret": self._client_secret,
+                    "refresh_token": employee.refresh_token,
+                },
+            )
         access_token = token_data.get("access_token")
         expires_in = token_data.get("expires_in")
         if not isinstance(access_token, str):
@@ -179,23 +203,23 @@ class ZohoPeopleOAuthAuthenticator:
             raise RuntimeError("Zoho refresh response contained an invalid token lifetime") from exc
         if lifetime <= 0:
             raise RuntimeError("Zoho refresh response contained an invalid token lifetime")
-        employee.access_token = access_token
-        employee.expires_at = time.monotonic() + lifetime
-        return access_token
+        refresh_token = token_data.get("refresh_token")
+        return replace(
+            employee,
+            access_token=access_token,
+            refresh_token=refresh_token
+            if isinstance(refresh_token, str) and refresh_token
+            else employee.refresh_token,
+            expires_at=epoch_time() + lifetime,
+        )
 
     def get_employee_email(self, employee_id: str) -> str:
         """Return the email verified during this employee's Zoho sign-in."""
-        try:
-            return self._employees[employee_id].email
-        except KeyError as exc:
-            raise PermissionError("Zoho employee session is unavailable") from exc
+        return self._employee_tokens(employee_id).email
 
     def get_employee_record_id(self, employee_id: str) -> str:
         """Return the Zoho People record ID verified during sign-in."""
-        try:
-            return self._employees[employee_id].record_id
-        except KeyError as exc:
-            raise PermissionError("Zoho employee session is unavailable") from exc
+        return self._employee_tokens(employee_id).record_id
 
     def _find_employee(self, email: str, access_token: str) -> tuple[str, str]:
         result = self._get_json(
