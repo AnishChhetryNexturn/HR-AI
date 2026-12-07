@@ -23,6 +23,7 @@ from hr_ai.application.features.leave_request.tools import (
     looks_like_leave_follow_up,
     parse_expected_leave_reply,
 )
+from hr_ai.application.features.policy_qa.tools import asks_for_certification_catalog
 from hr_ai.application.features.profile_update.tools import (
     PROFILE_UPDATE,
     asks_about_editable_profile_fields,
@@ -123,6 +124,12 @@ def route_intent(
         )
 
     operation = decision.operation if decision is not None else None
+    if (
+        "policy_qa" in allowed_intents
+        and operation in {None, "out_of_scope"}
+        and asks_for_certification_catalog(message)
+    ):
+        return {**cleared_draft, "intent": "policy_qa"}
     if (
         "request_status" in allowed_intents
         and operation in {None, "out_of_scope", "leave.history"}

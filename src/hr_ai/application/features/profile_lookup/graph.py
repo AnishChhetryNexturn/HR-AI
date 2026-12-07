@@ -35,9 +35,10 @@ def build_graph(_services: RuntimeServices) -> Any:
             )
         else:
             lines = [
-                f"- **{label}** \u00b7 {' '.join(value.split())}"
-                for label, value in fields.values()
-                if value and value.strip()
+                f"- **{label}** \u00b7 "
+                f"{' '.join((value or '').split()) or 'Not on file'}"
+                for key, (label, value) in fields.items()
+                if key == "personal_email" or (value and value.strip())
             ]
             response = "Here are the details on your signed-in profile.\n\n" + "\n".join(lines)
         return {"response": response}

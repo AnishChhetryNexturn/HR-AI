@@ -929,7 +929,7 @@ def test_verified_zoho_profile_fields_can_be_previewed() -> None:
             ("Nick name", "nickname", "Nick_Name", "Sam"),
             ("Work Phone Number", "work_phone", "Work_phone", "+1-202-555-0100"),
             ("Personal Mobile Number", "phone", "Mobile", "+1-202-555-0101"),
-            ("Personal email ID", "personal_email", "Other_Email", "name@example.test"),
+            ("Personal email ID", "personal_email", "personal_email_id", "name@example.test"),
         ):
             assert container.settings.zoho["profile_update_fields"][key] == label
             assert container.settings.zoho["employee_fields"][key] == label
@@ -941,6 +941,14 @@ def test_verified_zoho_profile_fields_can_be_previewed() -> None:
             result = client.post("/chat", json={**thread, "resume_payload": {"approved": True}})
             assert "Profile updated" in result.json()["response"]
             assert container.employee_repo.get_employee("E1001").attributes[key] == value
+        profile = client.get("/me").json()
+        assert profile["attributes"]["personal_email"] == "name@example.test"
+        assert profile["email"] != profile["attributes"]["personal_email"]
+        summary = client.post(
+            "/chat", json={"thread_id": "profile-personal-email", "message": "Show my profile"}
+        ).json()
+        assert "**Personal email address** · name@example.test" in summary["response"]
+        assert "**Work email**" in summary["response"]
 
 
 def test_profile_update_answers_with_only_zoho_mapped_editable_fields() -> None:

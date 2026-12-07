@@ -101,6 +101,15 @@ class SQLiteEmployeePolicyStore(EmployeePolicyStore):
             )
             return {row[0] for row in rows}
 
+    def imported_document_names(self, employee_id: str) -> dict[str, str]:
+        with closing(sqlite3.connect(self.database_path, timeout=30)) as connection, connection:
+            rows = connection.execute(
+                "SELECT DISTINCT document_id, source FROM employee_policy_chunks "
+                "WHERE employee_key = ?",
+                (self._employee_key(employee_id),),
+            )
+            return dict(rows)
+
     def retrieve(
         self,
         employee_id: str,

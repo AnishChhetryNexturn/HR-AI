@@ -411,6 +411,70 @@ def test_certification_question_reaches_policy_lookup(tmp_path: Path) -> None:
     assert "haven't been imported yet" in result["response"]
 
 
+@pytest.mark.parametrize(
+    ("workbook_name", "imported"),
+    [
+        ("Technical Certification List Revised 30-03-2026.xlsx", True),
+        ("Learning Register.xlsx", True),
+        ("Certification Catalog 2027.xlsx", False),
+    ],
+)
+def test_certification_course_questions_use_only_the_workbook(
+    tmp_path: Path, workbook_name: str, imported: bool
+) -> None:
+    policy = PolicyDocument(
+        document_id="policy",
+        name="Certification Policy.pdf",
+        source="zoho_people",
+        updated_at=datetime.now(UTC),
+    )
+    workbook = policy.model_copy(update={"document_id": "catalog", "name": workbook_name})
+    container = make_container(
+        {
+            "router": '{"operation":"out_of_scope"}',
+            "answer": f"The workbook lists Azure Fundamentals [{workbook_name}].",
+            "verifier": "supported",
+        }
+    )
+    container.settings.adapters["llm_provider"] = "gemini"
+    container.employee_policy_store = SQLiteEmployeePolicyStore(tmp_path / "policy.sqlite3")
+    container.policy_document_source = SimpleNamespace(list_documents=lambda _: [policy, workbook])
+    documents = {
+        "policy": [
+            PolicyChunk(
+                chunk_id="policy-0",
+                source=policy.name,
+                text="Certification course list: read the approved catalog.",
+                score=0,
+            )
+        ],
+    }
+    if imported:
+        documents["catalog"] = [
+            PolicyChunk(
+                chunk_id="catalog-0",
+                source="Technical Certification List Revised 30-03-2026.xlsx",
+                text="Worksheet Cloud, row 2: Azure Fundamentals",
+                score=0,
+            )
+        ]
+    container.employee_policy_store.replace_documents("E1001", documents)
+    result = build_main_graph(container).invoke(
+        {"employee_id": "E1001", "message": "List the certification courses we have"},
+        {"configurable": {"thread_id": "certification-catalog"}},
+    )
+    assert result["intent"] == "policy_qa"
+    if imported:
+        assert result["citations"] == [workbook_name]
+        answer_prompt = next(prompt for role, prompt in container.llm.calls if role == "answer")
+        assert "Azure Fundamentals" in answer_prompt
+        assert policy.name not in answer_prompt
+    else:
+        assert workbook_name in result["response"]
+        assert "hasn't been imported" in result["response"]
+        assert not result["citations"]
+
+
 def test_core_feature_plugins_run_with_mock_data() -> None:
     container = make_container()
     graph = build_main_graph(container)

@@ -69,6 +69,7 @@ def _employee_response() -> dict[str, object]:
 def test_zoho_employee_reads_and_updates_only_mapped_profile_fields() -> None:
     requests: list[httpx.Request] = []
     employee_data = _employee_response()
+    airport_label = "Nearest_major_city_name_with_Airport"
 
     def respond(request: httpx.Request) -> httpx.Response:
         requests.append(request)
@@ -92,19 +93,26 @@ def test_zoho_employee_reads_and_updates_only_mapped_profile_fields() -> None:
             "department": "Department",
             "job_title": "Designation",
             "phone": "Mobile",
+            "nearest_airport_city": airport_label,
         },
-        {"phone": "Mobile"},
+        {"phone": "Mobile", "nearest_airport_city": airport_label},
     )
 
     employee = repository.get_employee("E1001")
     assert employee.name == "Alex Morgan"
     assert employee.attributes["phone"] == "+1-555-0101"
-    updated = repository.update_profile("E1001", {"phone": "+1-555-0155"})
+    updated = repository.update_profile(
+        "E1001", {"phone": "+1-555-0155", "nearest_airport_city": "Patna"}
+    )
     assert updated.attributes["phone"] == "+1-555-0155"
+    assert updated.attributes["nearest_airport_city"] == "Patna"
     assert len(requests) == 4
     update_data = parse_qs(requests[2].content.decode())
     assert update_data["recordId"] == ["zoho-record-1"]
-    assert json.loads(update_data["inputData"][0]) == {"Mobile": "+1-555-0155"}
+    assert json.loads(update_data["inputData"][0]) == {
+        "Mobile": "+1-555-0155",
+        airport_label: "Patna",
+    }
     with pytest.raises(ValueError, match="No Zoho field mapping"):
         repository.update_profile("E1001", {"salary": "100"})
     assert len(requests) == 4

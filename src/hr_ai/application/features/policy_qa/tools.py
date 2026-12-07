@@ -1,6 +1,48 @@
+import re
+
 from hr_ai.application.runtime import RuntimeServices
 from hr_ai.domain.entities.policy import PolicyChunk
 from hr_ai.domain.entities.policy_document import PolicyDocument
+
+
+def asks_for_certification_catalog(question: str) -> bool:
+    return bool(
+        re.search(r"\bcertifications?\b", question, re.I)
+        and re.search(
+            r"\b(?:courses?|list|catalog(?:ue)?|available|offered|options)\b",
+            question,
+            re.I,
+        )
+        and not re.search(
+            r"\b(?:import|sync|synchronize)\b|"
+            r"\b(?:what is (?:the |our )?|tell me about (?:the |our )?)certification policy\b",
+            question,
+            re.I,
+        )
+    )
+
+
+def select_certification_catalog(
+    services: RuntimeServices, employee_id: str, documents: list[PolicyDocument]
+) -> PolicyDocument | None:
+    def is_catalog_name(name: str) -> bool:
+        return name.casefold().endswith((".xlsx", ".xls", ".xlsm")) and bool(
+            re.search(r"\bcertifications?\b", name.replace("_", " "), re.I)
+        )
+
+    imported_names = services.employee_policy_store.imported_document_names(employee_id)
+    return max(
+        (
+            document for document in documents
+            if document.name.casefold().endswith((".xlsx", ".xls", ".xlsm"))
+            and (
+                is_catalog_name(document.name)
+                or is_catalog_name(imported_names.get(document.document_id, ""))
+            )
+        ),
+        key=lambda document: document.updated_at,
+        default=None,
+    )
 
 
 def retrieve_policy(
