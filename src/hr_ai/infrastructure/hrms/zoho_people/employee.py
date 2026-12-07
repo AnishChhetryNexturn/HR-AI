@@ -35,6 +35,14 @@ class ZohoEmployeeRepository:
         record_id, record = self._find_record(employee_id=employee_id)
         return self._map_employee(employee_id, record_id, record)
 
+    def _field_components(self, employee_id: str) -> list[dict[str, Any]]:
+        metadata = self._client.get(employee_id, "/api/forms/employee/components")
+        response = metadata.get("response")
+        components = response.get("result") if isinstance(response, dict) else None
+        if not isinstance(components, list):
+            raise IntegrationError("Zoho People did not return Employee form field metadata")
+        return [component for component in components if isinstance(component, dict)]
+
     def _map_employee(self, employee_id: str, record_id: str, record: dict[str, Any]) -> Employee:
         fields = self._employee_fields
         attributes = {
@@ -49,6 +57,7 @@ class ZohoEmployeeRepository:
                 "work_phone",
                 "present_address",
                 "personal_email",
+                "nearest_airport_city",
             }
             and (value := self._profile_value(attribute, record.get(field_name)))
         }
@@ -131,12 +140,8 @@ class ZohoEmployeeRepository:
         if not missing:
             return resolved
         try:
-            metadata = self._client.get(employee_id, "/api/forms/employee/components")
+            components = self._field_components(employee_id)
         except (IntegrationError, RuntimeError):
-            return resolved
-        response = metadata.get("response")
-        components = response.get("result") if isinstance(response, dict) else None
-        if not isinstance(components, list):
             return resolved
         for field, read_label in missing.items():
             write_label = self._profile_update_fields.get(field, read_label)

@@ -8,6 +8,8 @@ class EmployeePolicyStore(Protocol):
 
     def imported_document_ids(self, employee_id: str) -> set[str]: ...
 
+    def imported_document_names(self, employee_id: str) -> dict[str, str]: ...
+
     def replace_documents(
         self,
         employee_id: str,
@@ -18,7 +20,7 @@ class EmployeePolicyStore(Protocol):
         self,
         employee_id: str,
         query: str,
-        limit: int,
+        limit: int | None,
         *,
         document_ids: set[str] | None = None,
     ) -> list[PolicyChunk]: ...

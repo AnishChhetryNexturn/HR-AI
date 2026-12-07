@@ -9,6 +9,7 @@ PROFILE_FIELD_LABELS = {
     "present_address": "present address",
     "nickname": "nickname",
     "personal_email": "personal email address",
+    "nearest_airport_city": "nearest major city with an airport",
 }
 
 _FIELD_ALIASES = {
@@ -20,6 +21,9 @@ _FIELD_ALIASES = {
     "personal phone number": "phone",
     "nick name": "nickname",
     "personal email id": "personal_email",
+    "nearest major city name with airport": "nearest_airport_city",
+    "nearest major city with airport": "nearest_airport_city",
+    "nearest airport city": "nearest_airport_city",
 }
 
 

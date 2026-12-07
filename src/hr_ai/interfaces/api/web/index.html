@@ -470,6 +470,8 @@
         const sources = [...new Set(citations)];
         const references = new Map(sources.map((source, index) => [safe(source), index + 1]));
         const inline = (text) => safe(text)
+          .replace(/\[([^\]\r\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
+            `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`)
           .replace(/\[([^\]\r\n]+)\]/g, (match, source) => {
             const number = references.get(source);
             return number ? `<sup class="message-citation">[${number}]</sup>` : match;
@@ -559,7 +561,13 @@
       }
       function renderProfile() {
         const person = state.profile || {};
-        const details = [["Employee ID", person.employee_id], ["Email", person.email], ["Department", person.department], ["Manager ID", person.manager_id || "Not assigned"], ...Object.entries(person.attributes || {}).map(([key, value]) => [key.replaceAll("_", " "), value])];
+        const { personal_email, ...attributes } = person.attributes || {};
+        const details = [
+          ["Employee ID", person.employee_id], ["Work email", person.email],
+          ["Department", person.department], ["Personal email", personal_email || "Not on file"],
+          ["Manager ID", person.manager_id || "Not assigned"],
+          ...Object.entries(attributes).map(([key, value]) => [key.replaceAll("_", " "), value])
+        ];
         return `${pageHeading("Your information", "My profile", "Your employee details, securely loaded from the HR system.")}
           <div class="grid profile-layout">
             <article class="card profile-hero"><div class="avatar profile-avatar">${safe(initials(person.name))}</div><h2 class="profile-name">${safe(person.name || "Employee")}</h2><p class="profile-job">${safe(person.job_title || "Team member")}</p><span class="pill">${safe(person.department || "HR profile")}</span><div style="margin-top:20px;text-align:left">${details.slice(0, 3).map(([label, value]) => `<div class="profile-detail"><span>${safe(label)}</span><span>${safe(value || "—")}</span></div>`).join("")}</div></article>

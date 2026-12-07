@@ -2,8 +2,8 @@
 
 import hashlib
 import os
+import platform
 import sqlite3
-import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -50,7 +50,7 @@ class SQLiteEmployeePolicyStore(EmployeePolicyStore):
         data_home = os.environ.get("XDG_DATA_HOME")
         if data_home:
             return Path(data_home) / "hr-ai" / "policy_documents.sqlite3"
-        if sys.platform == "darwin":
+        if platform.system() == "Darwin":
             return (
                 Path.home()
                 / "Library"
@@ -101,11 +101,20 @@ class SQLiteEmployeePolicyStore(EmployeePolicyStore):
             )
             return {row[0] for row in rows}
 
+    def imported_document_names(self, employee_id: str) -> dict[str, str]:
+        with closing(sqlite3.connect(self.database_path, timeout=30)) as connection, connection:
+            rows = connection.execute(
+                "SELECT DISTINCT document_id, source FROM employee_policy_chunks "
+                "WHERE employee_key = ?",
+                (self._employee_key(employee_id),),
+            )
+            return dict(rows)
+
     def retrieve(
         self,
         employee_id: str,
         query: str,
-        limit: int,
+        limit: int | None,
         *,
         document_ids: set[str] | None = None,
     ) -> list[PolicyChunk]:

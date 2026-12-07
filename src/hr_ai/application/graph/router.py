@@ -18,11 +18,13 @@ from hr_ai.application.features.attendance_regularization.details import (
     matches_expected_reply,
 )
 from hr_ai.application.features.attendance_status.absences import asks_for_absences
+from hr_ai.application.features.compensation_resources.tools import find_requested_resource
 from hr_ai.application.features.leave_eligibility.graph import LEAVE_DAY_COUNT
 from hr_ai.application.features.leave_request.tools import (
     looks_like_leave_follow_up,
     parse_expected_leave_reply,
 )
+from hr_ai.application.features.policy_qa.tools import asks_for_certification_catalog
 from hr_ai.application.features.profile_update.tools import (
     PROFILE_UPDATE,
     asks_about_editable_profile_fields,
@@ -88,6 +90,8 @@ def route_intent(
     if new_regularization:
         pending = ""
     normalized = _normalize(message)
+    if "compensation_resources" in allowed_intents and find_requested_resource(services, message):
+        return {**cleared_draft, "intent": "compensation_resources"}
     decision = None
     uses_structured_router = services.settings.adapters.get("llm_provider") in {"gemini", "ollama"}
     if (
@@ -123,6 +127,12 @@ def route_intent(
         )
 
     operation = decision.operation if decision is not None else None
+    if (
+        "policy_qa" in allowed_intents
+        and operation in {None, "out_of_scope"}
+        and asks_for_certification_catalog(message)
+    ):
+        return {**cleared_draft, "intent": "policy_qa"}
     if (
         "request_status" in allowed_intents
         and operation in {None, "out_of_scope", "leave.history"}

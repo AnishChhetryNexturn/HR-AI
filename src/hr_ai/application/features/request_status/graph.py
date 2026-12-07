@@ -69,8 +69,10 @@ def build_graph(services: RuntimeServices) -> Any:
         request_id = explicit_id or (
             previous.get("id", "") if service == previous.get("service") else ""
         )
-        latest_leave = service == "leave" and not explicit_id and bool(
-            re.search(r"\b(?:last|latest|most recent)\b", message)
+        latest_leave = (
+            service == "leave"
+            and not explicit_id
+            and bool(re.search(r"\b(?:last|latest|most recent)\b", message))
         )
         if not service or (not request_id and not latest_leave):
             return {

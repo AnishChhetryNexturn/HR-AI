@@ -30,7 +30,7 @@ _STOPWORDS = {
 def rank_policy_chunks(
     chunks: list[PolicyChunk],
     query: str,
-    limit: int,
+    limit: int | None,
 ) -> list[PolicyChunk]:
     """Rank passages by query-term overlap."""
     punctuation = str.maketrans({char: " " for char in string.punctuation})
@@ -41,4 +41,5 @@ def rank_policy_chunks(
         score = len(terms & words) / max(len(terms), 1)
         if score > 0:
             ranked.append(chunk.model_copy(update={"score": score}))
-    return sorted(ranked, key=lambda item: item.score, reverse=True)[:limit]
+    ordered = sorted(ranked, key=lambda item: item.score, reverse=True)
+    return ordered if limit is None else ordered[:limit]

@@ -54,6 +54,40 @@ class _Auditor:
         self.events.append(event)
 
 
+@pytest.mark.parametrize("extension", [".xlsx", ".xls", ".xlsm"])
+def test_zoho_excel_policy_is_imported_and_retrievable(tmp_path: Path, extension: str) -> None:
+    name = f"benefits-policy{extension}"
+    workbook = (Path(__file__).parents[1] / "fixtures" / name).read_bytes()
+
+    class ZohoFiles:
+        def get(self, employee_id, _path, *, params):
+            assert employee_id == "E1001"
+            return {"response": {"result": [{"fileID": "excel-1", "fileName": name}]}}
+
+        def download(self, employee_id, _path, *, params):
+            assert employee_id == "E1001"
+            assert params == {"fileId": "excel-1"}
+            return workbook
+
+    source = ZohoPolicyDocumentSource(ZohoFiles(), {})
+    services = SimpleNamespace(
+        policy_document_source=source,
+        employee_policy_store=SQLiteEmployeePolicyStore(tmp_path / "policies.sqlite3"),
+        retrieval_rules=SimpleNamespace(result_limit=4),
+        auditor=_Auditor(),
+    )
+    sync = PolicyDocumentSyncService(services)
+    catalog = sync.list_documents("E1001")
+    assert catalog[0].importable
+    assert [document.name for document in sync.sync("E1001", ["excel-1"])] == [name]
+    for query, expected in (
+        ("fitness allowance annual limit", "Benefit: Fitness allowance | Annual Limit: 5000"),
+        ("employment type waiting period", "Employment Type: Full-time | Waiting Period: 90"),
+    ):
+        results = retrieve_policy(services, query, "E1001", catalog)
+        assert any(chunk.source == name and expected in chunk.text for chunk in results)
+
+
 def test_sync_makes_document_text_retrievable_with_file_name_citation(tmp_path: Path) -> None:
     (tmp_path / "shared.md").write_text("Shared policy covers approval requests.", encoding="utf-8")
     retriever = InMemoryPolicyRetriever(tmp_path)

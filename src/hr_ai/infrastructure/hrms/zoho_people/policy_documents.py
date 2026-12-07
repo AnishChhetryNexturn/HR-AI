@@ -7,6 +7,8 @@ from hr_ai.domain.entities.policy_document import PolicyDocument
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 
 logger = logging.getLogger(__name__)
+_EXCEL_EXTENSIONS = (".xlsx", ".xls", ".xlsm")
+_SUPPORTED_EXTENSIONS = (".md", ".txt", ".pdf", ".docx", *_EXCEL_EXTENSIONS)
 
 
 class ZohoPolicyDocumentSource:
@@ -26,11 +28,11 @@ class ZohoPolicyDocumentSource:
             raise ValueError("zoho.policy_documents.page_size must be greater than zero")
         self.date_format = str(config.get("date_format", "%m-%d-%Y"))
         self.file_id_parameter = str(config.get("file_id_parameter", "fileId"))
-        extensions = config.get("allowed_extensions", [".md", ".txt", ".pdf", ".docx"])
+        extensions = config.get("allowed_extensions")
         self.allowed_extensions = (
             {str(extension).lower() for extension in extensions}
             if isinstance(extensions, list)
-            else {".md", ".txt", ".pdf", ".docx"}
+            else set(_SUPPORTED_EXTENSIONS)
         )
         mapping = config.get("fields", {})
         self.fields = mapping if isinstance(mapping, dict) else {}
@@ -107,6 +109,16 @@ class ZohoPolicyDocumentSource:
             params={self.file_id_parameter: document_id},
         )
         suffix = document_name.lower()
+        if suffix.endswith(_EXCEL_EXTENSIONS):
+            try:
+                return self._read_excel(content)
+            except Exception as exc:
+                logger.warning(
+                    "Skipping policy document %s: Excel extraction failed (%s)",
+                    document_name,
+                    type(exc).__name__,
+                )
+                return ""
         if suffix.endswith(".pdf"):
             try:
                 from pypdf import PdfReader
@@ -164,3 +176,55 @@ class ZohoPolicyDocumentSource:
         except UnicodeDecodeError:
             logger.warning("Skipping policy document %s: content is not UTF-8 text", document_name)
             return ""
+
+    @staticmethod
+    def _read_excel(content: bytes) -> str:
+        from python_calamine import CalamineWorkbook, SheetTypeEnum
+
+        rows = []
+        with CalamineWorkbook.from_filelike(BytesIO(content)) as workbook:
+            for metadata in workbook.sheets_metadata:
+                if metadata.typ != SheetTypeEnum.WorkSheet:
+                    continue
+                sheet = workbook.get_sheet_by_name(metadata.name)
+                headers: list[str] | None = None
+                sheet_rows: list[str] = []
+                for row_number, row in enumerate(sheet.iter_rows(), start=1):
+                    cells = [ZohoPolicyDocumentSource._excel_cell_text(value) for value in row]
+                    if not any(cells):
+                        continue
+                    if headers is None:
+                        headers = cells
+                        continue
+
+                    fields = []
+                    for index, value in enumerate(cells):
+                        if value:
+                            header = (
+                                headers[index]
+                                if index < len(headers) and headers[index]
+                                else f"Column {index + 1}"
+                            )
+                            fields.append(f"{header}: {value}")
+                    if fields:
+                        sheet_rows.append(
+                            f"Worksheet {metadata.name}, row {row_number}: " + " | ".join(fields)
+                        )
+
+                if sheet_rows:
+                    rows.extend(sheet_rows)
+                elif headers is not None:
+                    # Preserve a sheet that contains only a title/header row.
+                    rows.append(
+                        f"Worksheet {metadata.name}, row 1: "
+                        + " | ".join(value for value in headers if value)
+                    )
+        return "\n\n".join(rows)
+
+    @staticmethod
+    def _excel_cell_text(value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return " ".join(str(value).split())
