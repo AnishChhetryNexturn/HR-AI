@@ -30,7 +30,7 @@ from hr_ai.domain.errors import (
 )
 
 
-def _leave_provider_failure(stage: str, error: IntegrationError) -> dict[str, str]:
+def _leave_provider_failure(stage: str, error: IntegrationError) -> dict[str, Any]:
     if stage == "prepare":
         response = (
             "Zoho People couldn't verify your leave details. "
@@ -117,8 +117,10 @@ def build_graph(services: RuntimeServices) -> Any:
                 else ""
             )
             if details.get("dates") and not prior_message:
-                dates = ", ".join(_format_date(date.fromisoformat(day)) for day in details["dates"])
-                intro += f"I read your requested date(s) as **{dates}**. "
+                formatted_dates = ", ".join(
+                    _format_date(date.fromisoformat(day)) for day in details["dates"]
+                )
+                intro += f"I read your requested date(s) as **{formatted_dates}**. "
             invalid_date = draft.clarification.startswith("I couldn't read")
             return {
                 "response": intro + clarification,

@@ -31,19 +31,18 @@ def select_certification_catalog(
         )
 
     imported_names = services.employee_policy_store.imported_document_names(employee_id)
-    return max(
-        (
-            document
-            for document in documents
-            if document.name.casefold().endswith((".xlsx", ".xls", ".xlsm"))
-            and (
-                is_catalog_name(document.name)
-                or is_catalog_name(imported_names.get(document.document_id, ""))
-            )
-        ),
-        key=lambda document: document.updated_at,
-        default=None,
-    )
+    candidates = [
+        document
+        for document in documents
+        if document.name.casefold().endswith((".xlsx", ".xls", ".xlsm"))
+        and (
+            is_catalog_name(document.name)
+            or is_catalog_name(imported_names.get(document.document_id, ""))
+        )
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda document: document.updated_at)
 
 
 def retrieve_policy(

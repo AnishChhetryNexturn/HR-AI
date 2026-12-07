@@ -173,7 +173,7 @@ def _certification_catalog_answer(chunks: list[PolicyChunk]) -> str:
 
         if primary_index is None:
             entry = " · ".join(value for value in row_cells if value)
-            details = []
+            details: list[str] = []
         else:
             title = labeled_fields[primary_index][2].strip()
             fields = [

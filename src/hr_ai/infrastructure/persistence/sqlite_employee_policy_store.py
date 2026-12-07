@@ -2,8 +2,8 @@
 
 import hashlib
 import os
+import platform
 import sqlite3
-import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -50,7 +50,7 @@ class SQLiteEmployeePolicyStore(EmployeePolicyStore):
         data_home = os.environ.get("XDG_DATA_HOME")
         if data_home:
             return Path(data_home) / "hr-ai" / "policy_documents.sqlite3"
-        if sys.platform == "darwin":
+        if platform.system() == "Darwin":
             return (
                 Path.home()
                 / "Library"
