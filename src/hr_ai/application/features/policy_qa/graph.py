@@ -262,6 +262,7 @@ def build_graph(services: RuntimeServices) -> Any:
         if asks_for_certification_catalog(query):
             catalog = select_certification_catalog(services, employee_id, documents)
             chunks = []
+            requested_acronyms: set[str] = set()
             if catalog is not None:
                 chunks = retrieve_policy(services, query, employee_id, [catalog], all_matches=True)
                 if not any(
@@ -271,7 +272,7 @@ def build_graph(services: RuntimeServices) -> Any:
                         services, "worksheet", employee_id, [catalog], all_matches=True
                     )
                 requested_acronyms = {
-                    token.casefold() for token in re.findall(r"\b[A-Z][A-Z0-9]{1,}\b", query)
+                    token.casefold() for token in re.findall(r"\b[A-Z0-9]{2,}\b", query)
                 }
                 if requested_acronyms:
                     chunks = [
@@ -286,6 +287,9 @@ def build_graph(services: RuntimeServices) -> Any:
                 "retrieved_chunks": chunks,
                 "policy_catalog": documents,
                 "certification_catalog": catalog,
+                "deterministic_catalog_answer": bool(requested_acronyms)
+                if catalog is not None
+                else False,
             }
         matching = _matching_documents(query, documents)
         chunks = retrieve_policy(services, query, employee_id, matching or documents)
@@ -317,6 +321,8 @@ def build_graph(services: RuntimeServices) -> Any:
         return {"retrieved_chunks": chunks, "policy_catalog": documents}
 
     def relevance_gate(state: PolicyQAState) -> dict[str, list[PolicyChunk]]:
+        if state.get("certification_catalog") is not None:
+            return {"relevant_chunks": state.get("retrieved_chunks", [])}
         relevant = [
             chunk
             for chunk in state.get("retrieved_chunks", [])
@@ -331,7 +337,7 @@ def build_graph(services: RuntimeServices) -> Any:
         chunks = state["relevant_chunks"]
         evidence = "\n".join(f"[{chunk.source}] {chunk.text}" for chunk in chunks)
         sources = sorted({chunk.source for chunk in chunks})
-        if state.get("certification_catalog"):
+        if state.get("deterministic_catalog_answer"):
             return {
                 "draft": _certification_catalog_answer(chunks),
                 "evidence": evidence,

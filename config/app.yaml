@@ -49,7 +49,7 @@ zoho:
     nickname: Nick_Name
     work_phone: Work_phone
     present_address: Present_Address
-    personal_email: Personal_email_id
+    personal_email: personal_email_id
     nearest_airport_city: Nearest_major_city_name_with_Airport
     emergency_contact: Emergency_Contact
   profile_update_fields:
@@ -58,7 +58,7 @@ zoho:
     nickname: Nick_Name
     work_phone: Work_phone
     present_address: Present_Address
-    personal_email: Personal_email_id
+    personal_email: personal_email_id
     nearest_airport_city: Nearest_major_city_name_with_Airport
   # Zoho leave labels must match the names configured in the organization.
   leave_type_names:

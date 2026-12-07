@@ -2,6 +2,7 @@ ignore_terms:
   - a
   - am
   - and
+  - about
   - can
   - for
   - how
@@ -11,6 +12,8 @@ ignore_terms:
   - my
   - of
   - the
+  - tell
+  - take
   - to
   - what
 intents:

@@ -26,8 +26,9 @@ def select_certification_catalog(
     services: RuntimeServices, employee_id: str, documents: list[PolicyDocument]
 ) -> PolicyDocument | None:
     def is_catalog_name(name: str) -> bool:
+        normalized_name = name.replace("_", " ").replace("-", " ")
         return name.casefold().endswith((".xlsx", ".xls", ".xlsm")) and bool(
-            re.search(r"\bcertifications?\b", name.replace("_", " "), re.I)
+            re.search(r"\bcertifications?\b|\blearning\s+register\b", normalized_name, re.I)
         )
 
     imported_names = services.employee_policy_store.imported_document_names(employee_id)
