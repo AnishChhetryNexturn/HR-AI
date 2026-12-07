@@ -35,8 +35,7 @@ def build_graph(_services: RuntimeServices) -> Any:
             )
         else:
             lines = [
-                f"- **{label}** \u00b7 "
-                f"{' '.join((value or '').split()) or 'Not on file'}"
+                f"- **{label}** \u00b7 {' '.join((value or '').split()) or 'Not on file'}"
                 for key, (label, value) in fields.items()
                 if key == "personal_email" or (value and value.strip())
             ]

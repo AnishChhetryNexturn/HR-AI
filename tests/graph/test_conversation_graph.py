@@ -551,8 +551,7 @@ def test_aws_certification_catalog_returns_all_matching_rows(tmp_path: Path) -> 
             chunk_id=f"catalog-{index}",
             source=workbook_name,
             text=(
-                f"Worksheet Certifications, row {index + 2}: "
-                f"Certification: {name} | Provider: AWS"
+                f"Worksheet Certifications, row {index + 2}: Certification: {name} | Provider: AWS"
             ),
             score=0,
         )
@@ -584,11 +583,10 @@ def test_aws_certification_catalog_returns_all_matching_rows(tmp_path: Path) -> 
     container.employee_policy_store.replace_documents("E1001", {"catalog": chunks})
 
     # Ordinary policy searches retain the configured four-result cap.
-    assert len(
-        container.employee_policy_store.retrieve(
-            "E1001", "AWS", 4, document_ids={"catalog"}
-        )
-    ) == 4
+    assert (
+        len(container.employee_policy_store.retrieve("E1001", "AWS", 4, document_ids={"catalog"}))
+        == 4
+    )
 
     result = build_policy_qa_graph(container).invoke(
         {"employee_id": "E1001", "message": "list all AWS certifications"}

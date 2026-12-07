@@ -208,8 +208,7 @@ class ZohoPolicyDocumentSource:
                             fields.append(f"{header}: {value}")
                     if fields:
                         sheet_rows.append(
-                            f"Worksheet {metadata.name}, row {row_number}: "
-                            + " | ".join(fields)
+                            f"Worksheet {metadata.name}, row {row_number}: " + " | ".join(fields)
                         )
 
                 if sheet_rows:

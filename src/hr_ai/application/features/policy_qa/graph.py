@@ -131,9 +131,7 @@ def _certification_catalog_answer(chunks: list[PolicyChunk]) -> str:
             ]
             row = row[: legacy_header_match.start()].strip()
 
-        row_cells = [
-            _clean_catalog_cell(value) for value in re.split(r"\s*[|·]\s*", row)
-        ]
+        row_cells = [_clean_catalog_cell(value) for value in re.split(r"\s*[|·]\s*", row)]
         labeled_fields = [field.partition(":") for field in row_cells]
         if legacy_headers and len(legacy_headers) == len(row_cells):
             labeled_fields = [
@@ -236,9 +234,7 @@ def _certification_catalog_answer(chunks: list[PolicyChunk]) -> str:
 
 
 def _format_catalog_fields(fields: list[tuple[str, str]]) -> str:
-    return " · ".join(
-        f"**{_catalog_display_label(label)}:** {value}" for label, value in fields
-    )
+    return " · ".join(f"**{_catalog_display_label(label)}:** {value}" for label, value in fields)
 
 
 def _catalog_display_label(label: str) -> str:
@@ -267,9 +263,7 @@ def build_graph(services: RuntimeServices) -> Any:
             catalog = select_certification_catalog(services, employee_id, documents)
             chunks = []
             if catalog is not None:
-                chunks = retrieve_policy(
-                    services, query, employee_id, [catalog], all_matches=True
-                )
+                chunks = retrieve_policy(services, query, employee_id, [catalog], all_matches=True)
                 if not any(
                     chunk.score >= services.retrieval_rules.minimum_score for chunk in chunks
                 ):
@@ -277,18 +271,14 @@ def build_graph(services: RuntimeServices) -> Any:
                         services, "worksheet", employee_id, [catalog], all_matches=True
                     )
                 requested_acronyms = {
-                    token.casefold()
-                    for token in re.findall(r"\b[A-Z][A-Z0-9]{1,}\b", query)
+                    token.casefold() for token in re.findall(r"\b[A-Z][A-Z0-9]{1,}\b", query)
                 }
                 if requested_acronyms:
                     chunks = [
                         chunk
                         for chunk in chunks
                         if requested_acronyms.issubset(
-                            {
-                                token.casefold()
-                                for token in re.findall(r"\b\w+\b", chunk.text)
-                            }
+                            {token.casefold() for token in re.findall(r"\b\w+\b", chunk.text)}
                         )
                     ]
                 chunks = [chunk.model_copy(update={"source": catalog.name}) for chunk in chunks]
@@ -397,8 +387,11 @@ def build_graph(services: RuntimeServices) -> Any:
                     "response": "I couldn't find a certification catalog workbook in Zoho People.",
                     "citations": [],
                 }
-            if catalog.importable and employee_id and catalog.document_id not in (
-                services.employee_policy_store.imported_document_ids(employee_id)
+            if (
+                catalog.importable
+                and employee_id
+                and catalog.document_id
+                not in (services.employee_policy_store.imported_document_ids(employee_id))
             ):
                 return {
                     "response": f"**{catalog.name}** is available in Zoho People and hasn't been "
