@@ -50,6 +50,8 @@ def retrieve_policy(
     query: str,
     employee_id: str,
     documents: list[PolicyDocument],
+    *,
+    all_matches: bool = False,
 ) -> list[PolicyChunk]:
     """Retrieve imported passages only for Zoho files in the employee's current catalog."""
     document_ids = {
@@ -58,5 +60,8 @@ def retrieve_policy(
         if document.source == "zoho_people" and document.importable
     }
     return services.employee_policy_store.retrieve(
-        employee_id, query, services.retrieval_rules.result_limit, document_ids=document_ids
+        employee_id,
+        query,
+        None if all_matches else services.retrieval_rules.result_limit,
+        document_ids=document_ids,
     )
