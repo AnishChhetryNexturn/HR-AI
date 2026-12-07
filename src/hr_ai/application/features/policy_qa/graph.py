@@ -3,7 +3,11 @@ from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
-from hr_ai.application.features.policy_qa.tools import retrieve_policy
+from hr_ai.application.features.policy_qa.tools import (
+    asks_for_certification_catalog,
+    retrieve_policy,
+    select_certification_catalog,
+)
 from hr_ai.application.graph.state import GraphState
 from hr_ai.application.guardrails.grounding_verifier import has_citations, verify_answer
 from hr_ai.application.guardrails.refusal import refusal_response
@@ -94,6 +98,7 @@ class PolicyQAState(GraphState, total=False):
     citation_valid: bool
     retried_answer: bool
     policy_catalog: list[PolicyDocument] | None
+    certification_catalog: PolicyDocument | None
 
 
 def _is_short_follow_up(message: str) -> bool:
@@ -111,6 +116,21 @@ def build_graph(services: RuntimeServices) -> Any:
             documents = PolicyDocumentSyncService(services).list_documents(employee_id)
         except (IntegrationError, RuntimeError, ValueError):
             return {"retrieved_chunks": [], "policy_catalog": None}
+        if asks_for_certification_catalog(query):
+            catalog = select_certification_catalog(services, employee_id, documents)
+            chunks = []
+            if catalog is not None:
+                chunks = retrieve_policy(services, query, employee_id, [catalog])
+                if not any(
+                    chunk.score >= services.retrieval_rules.minimum_score for chunk in chunks
+                ):
+                    chunks = retrieve_policy(services, "worksheet", employee_id, [catalog])
+                chunks = [chunk.model_copy(update={"source": catalog.name}) for chunk in chunks]
+            return {
+                "retrieved_chunks": chunks,
+                "policy_catalog": documents,
+                "certification_catalog": catalog,
+            }
         matching = _matching_documents(query, documents)
         chunks = retrieve_policy(services, query, employee_id, matching or documents)
         if matching or any(
@@ -157,6 +177,12 @@ def build_graph(services: RuntimeServices) -> Any:
         template = (services.config_dir / "prompts" / "policy_answer.md").read_text(
             encoding="utf-8"
         )
+        if state.get("certification_catalog"):
+            template += (
+                "\nUse the workbook rows as evidence for course names. "
+                "For a general list, identify these as entries from the retrieved rows "
+                "without claiming they are the complete catalog."
+            )
         retry_instruction = (
             "\nThe previous draft failed verification. Give a shorter answer using only "
             "explicit statements from the excerpts, with exact filename citations."
@@ -191,6 +217,28 @@ def build_graph(services: RuntimeServices) -> Any:
 
     def refuse(state: PolicyQAState) -> dict[str, Any]:
         employee_id = state.get("employee_id")
+        if (
+            asks_for_certification_catalog(state["message"])
+            and state.get("policy_catalog") is not None
+        ):
+            catalog = state.get("certification_catalog")
+            if catalog is None:
+                return {
+                    "response": "I couldn't find a certification catalog workbook in Zoho People.",
+                    "citations": [],
+                }
+            if catalog.importable and employee_id and catalog.document_id not in (
+                services.employee_policy_store.imported_document_ids(employee_id)
+            ):
+                return {
+                    "response": f"**{catalog.name}** is available in Zoho People and hasn't been "
+                    "imported yet. Say “import policy files” to select it.",
+                    "citations": [],
+                }
+            return {
+                "response": f"I couldn't find enough information in **{catalog.name}**.",
+                "citations": [],
+            }
         response = (
             _unavailable_policy_reason(
                 services, employee_id, state["message"], state.get("policy_catalog")

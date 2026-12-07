@@ -82,6 +82,7 @@ class ProfileLookup(Operation):
             "work_phone",
             "present_address",
             "personal_email",
+            "nearest_airport_city",
         ]
         | None
     ) = None
@@ -185,6 +186,7 @@ def interpret_request(
         "Use holidays.list for public or optional holiday dates and optional holiday balances. "
         "Use policy.answer for questions about the organization's HR policies, including "
         "certification and bereavement policies. The application checks file availability. "
+        "Also use policy.answer for available certification courses and certification lists. "
         "Use policy.files.list to browse available policy files and policy.files.import "
         "to select files to import. "
         "Use profile.read for the user's own profile or a supported field on it. "

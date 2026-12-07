@@ -154,17 +154,16 @@ def build_graph(services: RuntimeServices) -> Any:
             code = getattr(exc, "provider_code", None)
             if status == 403 or code in {"7037", "7039", "7040", "7031", "SECURITY_ERROR"}:
                 response = (
-                    f"Your Zoho People account doesn't have permission to update "
-                    f"**{labels[field]}**. Ask your HR administrator to review your access."
+                    f"Zoho People rejected the **{labels[field]}** update because your role "
+                    "doesn't have permission to make this change. "
+                    "Please contact HR for further clarification."
                 )
-            elif code == "7013":
+            elif code == "7013" or isinstance(exc, RequestRejectedError):
                 response = (
-                    f"Zoho People rejected the **{labels[field]}** update because it did not "
-                    "recognize the field for this request. Ask your HR administrator to check "
-                    "the field configuration and your role's access."
+                    f"Zoho People rejected the **{labels[field]}** update. "
+                    "Your role may not have permission to make this change. "
+                    "Please contact HR for further clarification."
                 )
-            elif isinstance(exc, RequestRejectedError):
-                response = f"Zoho People rejected the **{labels[field]}** update."
             elif isinstance(exc, ProfileVerificationError):
                 response = (
                     f"Zoho People accepted the **{labels[field]}** update, but I couldn't verify "

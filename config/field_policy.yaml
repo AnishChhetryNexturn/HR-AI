@@ -11,3 +11,5 @@ editable_fields:
     max_length: 240
   personal_email:
     max_length: 254
+  nearest_airport_city:
+    max_length: 120
