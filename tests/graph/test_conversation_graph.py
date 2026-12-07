@@ -9,6 +9,7 @@ from hr_ai.application.features.leave_request.tools import parse_leave_draft
 from hr_ai.application.features.policy_qa.graph import build_graph as build_policy_qa_graph
 from hr_ai.application.graph.main_graph import build_main_graph
 from hr_ai.container import build_container
+from hr_ai.domain.entities.employee import Employee
 from hr_ai.domain.entities.holiday import Holiday
 from hr_ai.domain.entities.leave import LeaveBalance
 from hr_ai.domain.entities.policy import PolicyChunk
@@ -37,6 +38,52 @@ def test_routes_policy_question_with_citation(zoho_policy_catalog) -> None:
     )
     assert result["intent"] == "policy_qa"
     assert "ml_pl.md" in result["response"]
+
+
+@pytest.mark.parametrize(
+    ("message", "title", "url"),
+    [
+        (
+            "Where is the reimbursement form?",
+            "Reimbursement form",
+            "https://hr.example/forms/reimbursement",
+        ),
+        (
+            "Link to certification reimbursement",
+            "Certification reimbursement",
+            "https://hr.example/forms/certification",
+        ),
+    ],
+)
+def test_compensation_resource_requests_return_configured_links(
+    tmp_path: Path, message: str, title: str, url: str
+) -> None:
+    container = make_container()
+    container.employee_repo = SimpleNamespace(
+        get_employee=lambda employee_id: Employee(
+            employee_id=employee_id,
+            name="Test Employee",
+            email="test@example.com",
+            department="Engineering",
+            job_title="Engineer",
+        )
+    )
+    (tmp_path / "intents.yaml").write_text(
+        (ROOT / "config" / "intents.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (tmp_path / "compensation_resources.yaml").write_text(
+        f"resources:\n  - title: {title}\n    aliases:\n      - {title.lower()}\n    url: {url}\n",
+        encoding="utf-8",
+    )
+    container.config_dir = tmp_path
+    graph = build_main_graph(container)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": message},
+        {"configurable": {"thread_id": "compensation-resource-test"}},
+    )
+    assert result["intent"] == "compensation_resources"
+    assert f"[**{title}**]({url})" in result["response"]
+    assert container.llm.calls == []
 
 
 @pytest.mark.parametrize(

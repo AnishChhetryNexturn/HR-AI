@@ -120,6 +120,7 @@ features:
   profile_update: true
   policy_qa: true
   policy_documents: true
+  compensation_resources: true
   out_of_scope: true
 logging:
   level: INFO
