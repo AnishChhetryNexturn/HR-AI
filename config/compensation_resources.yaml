@@ -1,0 +1,29 @@
+# Add organization-approved URLs before enabling links for employees.
+resources:
+  - title: Reimbursement form
+    aliases:
+      - reimbursement form
+      - expense reimbursement form
+      - expense claim form
+      - reimbursement link
+      - expense reimbursement
+      - claim expenses
+      - submit expenses
+      - reimbursement application
+      - expense claim
+      - work expense
+      - claiming a work expense
+    url: "https://people.zoho.in/nexturn/zp#compensation/reimbursement_claim_form_1/listview"
+  - title: Certification reimbursement
+    aliases:
+      - certification reimbursement
+      - certification reimbursement form
+      - certification claim
+      - certification fees
+      - course fee reimbursement
+      - education reimbursement
+      - professional development reimbursement
+      - training reimbursement
+      - tuition reimbursement
+      - certification costs
+    url: "https://people.zoho.in/nexturn/zp#generalservice/certification_addition/listview"

@@ -470,6 +470,8 @@
         const sources = [...new Set(citations)];
         const references = new Map(sources.map((source, index) => [safe(source), index + 1]));
         const inline = (text) => safe(text)
+          .replace(/\[([^\]\r\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
+            `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`)
           .replace(/\[([^\]\r\n]+)\]/g, (match, source) => {
             const number = references.get(source);
             return number ? `<sup class="message-citation">[${number}]</sup>` : match;

@@ -81,8 +81,8 @@ def test_zoho_excel_policy_is_imported_and_retrievable(tmp_path: Path, extension
     assert catalog[0].importable
     assert [document.name for document in sync.sync("E1001", ["excel-1"])] == [name]
     for query, expected in (
-        ("fitness allowance annual limit", "Fitness allowance | 5000"),
-        ("employment type waiting period", "Full-time | 90"),
+        ("fitness allowance annual limit", "Benefit: Fitness allowance | Annual Limit: 5000"),
+        ("employment type waiting period", "Employment Type: Full-time | Waiting Period: 90"),
     ):
         results = retrieve_policy(services, query, "E1001", catalog)
         assert any(chunk.source == name and expected in chunk.text for chunk in results)

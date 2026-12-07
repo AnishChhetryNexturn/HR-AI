@@ -103,6 +103,8 @@ def _resolve_correction(
             raise ConflictError("Overnight attendance must be regularized in Zoho People.")
         return local.time().replace(second=0, microsecond=0)
 
+    check_in: time | None
+    check_out: time | None
     if punch.check_out_time is not None:
         check_in, check_out = punch.missing_time, punch.check_out_time
     else:

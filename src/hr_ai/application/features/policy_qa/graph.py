@@ -97,6 +97,7 @@ class PolicyQAState(GraphState, total=False):
     verification_passed: bool
     citation_valid: bool
     retried_answer: bool
+    deterministic_catalog_answer: bool
     policy_catalog: list[PolicyDocument] | None
     certification_catalog: PolicyDocument | None
 
@@ -104,6 +105,148 @@ class PolicyQAState(GraphState, total=False):
 def _is_short_follow_up(message: str) -> bool:
     words = message.split()
     return len(words) <= 4
+
+
+def _certification_catalog_answer(chunks: list[PolicyChunk]) -> str:
+    entries: list[tuple[str, str, list[str]]] = []
+    seen: set[tuple[str, str]] = set()
+    ordered_chunks = sorted(
+        chunks,
+        key=lambda chunk: (
+            chunk.source,
+            int(chunk.chunk_id.rsplit("-", 1)[-1])
+            if chunk.chunk_id.rsplit("-", 1)[-1].isdigit()
+            else 0,
+        ),
+    )
+    for chunk in ordered_chunks:
+        row = re.sub(r"^Worksheet .+?, row \d+:\s*", "", chunk.text, count=1)
+        legacy_headers: list[str] | None = None
+        legacy_header_match = re.search(r"\s*First populated row:\s*(.+)$", row)
+        if legacy_header_match:
+            legacy_headers = [
+                value.strip()
+                for value in re.split(r"\s*[|·]\s*", legacy_header_match.group(1))
+                if value.strip()
+            ]
+            row = row[: legacy_header_match.start()].strip()
+
+        row_cells = [_clean_catalog_cell(value) for value in re.split(r"\s*[|·]\s*", row)]
+        labeled_fields = [field.partition(":") for field in row_cells]
+        if legacy_headers and len(legacy_headers) == len(row_cells):
+            labeled_fields = [
+                (header, ":", value)
+                for header, value in zip(legacy_headers, row_cells, strict=True)
+            ]
+
+        primary_index = next(
+            (
+                index
+                for index, (label, separator, value) in enumerate(labeled_fields)
+                if separator
+                and re.search(r"certification|course|title", label, re.IGNORECASE)
+                and value.strip()
+            ),
+            None,
+        )
+        if primary_index is None:
+            title_index = next(
+                (
+                    index
+                    for index, value in enumerate(row_cells)
+                    if re.search(r"\bAWS Certified\b", value, re.IGNORECASE)
+                ),
+                None,
+            )
+            if title_index is not None:
+                labeled_fields = [
+                    (
+                        legacy_headers[index]
+                        if legacy_headers and index < len(legacy_headers)
+                        else "",
+                        ":" if legacy_headers else "",
+                        value,
+                    )
+                    for index, value in enumerate(row_cells)
+                ]
+                primary_index = title_index
+
+        if primary_index is None:
+            entry = " · ".join(value for value in row_cells if value)
+            details: list[str] = []
+        else:
+            title = labeled_fields[primary_index][2].strip()
+            fields = [
+                (" ".join(label.split()), _clean_catalog_cell(value))
+                for index, (label, separator, value) in enumerate(labeled_fields)
+                if index != primary_index and separator and value.strip()
+            ]
+            identity = [
+                (label, value)
+                for label, value in fields
+                if re.search(r"category|skill|role|vertical", label, re.IGNORECASE)
+            ]
+            experience = [
+                (label, value)
+                for label, value in fields
+                if re.search(r"0\s*[-–]\s*5|5\s*[-–]\s*10|10\s*\+", label)
+            ]
+            costs = [
+                (label, value)
+                for label, value in fields
+                if re.search(r"cost|duration", label, re.IGNORECASE)
+            ]
+            grouped = identity + experience + costs
+            other = [(label, value) for label, value in fields if (label, value) not in grouped]
+            details = []
+            if identity:
+                details.append(_format_catalog_fields(identity))
+            if experience:
+                details.append(
+                    "**Experience levels:** "
+                    + " · ".join(f"{label}: {value}" for label, value in experience)
+                )
+            if costs:
+                details.append(_format_catalog_fields(costs))
+            for label, value in other:
+                display_label = _catalog_display_label(label)
+                if re.search(r"link|url", label, re.IGNORECASE):
+                    details.append(f"**More information:** {value}")
+                else:
+                    details.append(f"**{display_label}:** {value}")
+            entry = f"### {title}"
+        key = (chunk.source, " ".join(value for value in row_cells if value).casefold())
+        if entry and key not in seen:
+            seen.add(key)
+            entries.append((entry, chunk.source, details))
+
+    if not entries:
+        return "I couldn't extract certification entries from the imported workbook."
+    sections = []
+    for source in sorted({source for _, source, _ in entries}):
+        records = [
+            "\n".join([title, *details])
+            for title, entry_source, details in entries
+            if entry_source == source
+        ]
+        sections.append(f"## From [{source}]\n\n" + "\n\n".join(records))
+    return "Matching certification entries:\n\n" + "\n\n".join(sections)
+
+
+def _format_catalog_fields(fields: list[tuple[str, str]]) -> str:
+    return " · ".join(f"**{_catalog_display_label(label)}:** {value}" for label, value in fields)
+
+
+def _catalog_display_label(label: str) -> str:
+    label = re.sub(r"\s*/\s*", " / ", " ".join(label.split()))
+    return label.strip(" :")
+
+
+def _clean_catalog_cell(value: str) -> str:
+    value = re.sub(r"\*\*(.*?)\*\*", r"\1", value.strip())
+    value = re.sub(r"https:\s*/\s*/", "https://", value, flags=re.IGNORECASE)
+    value = re.sub(r"http:\s*/\s*/", "http://", value, flags=re.IGNORECASE)
+    return " ".join(value.split())
 
 
 def build_graph(services: RuntimeServices) -> Any:
@@ -119,17 +262,34 @@ def build_graph(services: RuntimeServices) -> Any:
         if asks_for_certification_catalog(query):
             catalog = select_certification_catalog(services, employee_id, documents)
             chunks = []
+            requested_acronyms: set[str] = set()
             if catalog is not None:
-                chunks = retrieve_policy(services, query, employee_id, [catalog])
+                chunks = retrieve_policy(services, query, employee_id, [catalog], all_matches=True)
                 if not any(
                     chunk.score >= services.retrieval_rules.minimum_score for chunk in chunks
                 ):
-                    chunks = retrieve_policy(services, "worksheet", employee_id, [catalog])
+                    chunks = retrieve_policy(
+                        services, "worksheet", employee_id, [catalog], all_matches=True
+                    )
+                requested_acronyms = {
+                    token.casefold() for token in re.findall(r"\b[A-Z0-9]{2,}\b", query)
+                }
+                if requested_acronyms:
+                    chunks = [
+                        chunk
+                        for chunk in chunks
+                        if requested_acronyms.issubset(
+                            {token.casefold() for token in re.findall(r"\b\w+\b", chunk.text)}
+                        )
+                    ]
                 chunks = [chunk.model_copy(update={"source": catalog.name}) for chunk in chunks]
             return {
                 "retrieved_chunks": chunks,
                 "policy_catalog": documents,
                 "certification_catalog": catalog,
+                "deterministic_catalog_answer": bool(requested_acronyms)
+                if catalog is not None
+                else False,
             }
         matching = _matching_documents(query, documents)
         chunks = retrieve_policy(services, query, employee_id, matching or documents)
@@ -161,6 +321,8 @@ def build_graph(services: RuntimeServices) -> Any:
         return {"retrieved_chunks": chunks, "policy_catalog": documents}
 
     def relevance_gate(state: PolicyQAState) -> dict[str, list[PolicyChunk]]:
+        if state.get("certification_catalog") is not None:
+            return {"relevant_chunks": state.get("retrieved_chunks", [])}
         relevant = [
             chunk
             for chunk in state.get("retrieved_chunks", [])
@@ -174,15 +336,17 @@ def build_graph(services: RuntimeServices) -> Any:
     def generate(state: PolicyQAState) -> dict[str, Any]:
         chunks = state["relevant_chunks"]
         evidence = "\n".join(f"[{chunk.source}] {chunk.text}" for chunk in chunks)
+        sources = sorted({chunk.source for chunk in chunks})
+        if state.get("deterministic_catalog_answer"):
+            return {
+                "draft": _certification_catalog_answer(chunks),
+                "evidence": evidence,
+                "sources": sources,
+                "deterministic_catalog_answer": True,
+            }
         template = (services.config_dir / "prompts" / "policy_answer.md").read_text(
             encoding="utf-8"
         )
-        if state.get("certification_catalog"):
-            template += (
-                "\nUse the workbook rows as evidence for course names. "
-                "For a general list, identify these as entries from the retrieved rows "
-                "without claiming they are the complete catalog."
-            )
         retry_instruction = (
             "\nThe previous draft failed verification. Give a shorter answer using only "
             "explicit statements from the excerpts, with exact filename citations."
@@ -197,10 +361,12 @@ def build_graph(services: RuntimeServices) -> Any:
         return {
             "draft": draft,
             "evidence": evidence,
-            "sources": sorted({chunk.source for chunk in chunks}),
+            "sources": sources,
         }
 
     def verify(state: PolicyQAState) -> dict[str, bool]:
+        if state.get("deterministic_catalog_answer"):
+            return {"verification_passed": True}
         return {
             "verification_passed": verify_answer(
                 services, state.get("draft", ""), state.get("evidence", "")
@@ -227,8 +393,11 @@ def build_graph(services: RuntimeServices) -> Any:
                     "response": "I couldn't find a certification catalog workbook in Zoho People.",
                     "citations": [],
                 }
-            if catalog.importable and employee_id and catalog.document_id not in (
-                services.employee_policy_store.imported_document_ids(employee_id)
+            if (
+                catalog.importable
+                and employee_id
+                and catalog.document_id
+                not in (services.employee_policy_store.imported_document_ids(employee_id))
             ):
                 return {
                     "response": f"**{catalog.name}** is available in Zoho People and hasn't been "

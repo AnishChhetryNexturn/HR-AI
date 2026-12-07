@@ -74,8 +74,7 @@ def create_app(container: RuntimeContainer | None = None) -> FastAPI:
                 detail = "The AI assistant is busy right now. Please try again in a moment."
             else:
                 detail = (
-                    "The AI assistant is temporarily unavailable. "
-                    "Please try again in a moment."
+                    "The AI assistant is temporarily unavailable. Please try again in a moment."
                 )
             return JSONResponse(status_code=502, content={"detail": detail})
         if exc.status_code == 403:

@@ -50,8 +50,13 @@ def test_leave_cancellation_requires_reason_before_resuming() -> None:
     container = build_container()
     day = date.today() + timedelta(days=30)
     leave = LeaveRequest(
-        employee_id="E1001", request_id="123456", leave_type="earned",
-        start_date=day, end_date=day, requested_days=1, status="APPROVED",
+        employee_id="E1001",
+        request_id="123456",
+        leave_type="earned",
+        start_date=day,
+        end_date=day,
+        requested_days=1,
+        status="APPROVED",
     )
     repository = Mock(wraps=container.leave_repo)
     repository.get_requests.return_value = [leave]

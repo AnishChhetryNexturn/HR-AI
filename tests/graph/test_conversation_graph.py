@@ -9,6 +9,7 @@ from hr_ai.application.features.leave_request.tools import parse_leave_draft
 from hr_ai.application.features.policy_qa.graph import build_graph as build_policy_qa_graph
 from hr_ai.application.graph.main_graph import build_main_graph
 from hr_ai.container import build_container
+from hr_ai.domain.entities.employee import Employee
 from hr_ai.domain.entities.holiday import Holiday
 from hr_ai.domain.entities.leave import LeaveBalance
 from hr_ai.domain.entities.policy import PolicyChunk
@@ -37,6 +38,52 @@ def test_routes_policy_question_with_citation(zoho_policy_catalog) -> None:
     )
     assert result["intent"] == "policy_qa"
     assert "ml_pl.md" in result["response"]
+
+
+@pytest.mark.parametrize(
+    ("message", "title", "url"),
+    [
+        (
+            "Where is the reimbursement form?",
+            "Reimbursement form",
+            "https://hr.example/forms/reimbursement",
+        ),
+        (
+            "Link to certification reimbursement",
+            "Certification reimbursement",
+            "https://hr.example/forms/certification",
+        ),
+    ],
+)
+def test_compensation_resource_requests_return_configured_links(
+    tmp_path: Path, message: str, title: str, url: str
+) -> None:
+    container = make_container()
+    container.employee_repo = SimpleNamespace(
+        get_employee=lambda employee_id: Employee(
+            employee_id=employee_id,
+            name="Test Employee",
+            email="test@example.com",
+            department="Engineering",
+            job_title="Engineer",
+        )
+    )
+    (tmp_path / "intents.yaml").write_text(
+        (ROOT / "config" / "intents.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (tmp_path / "compensation_resources.yaml").write_text(
+        f"resources:\n  - title: {title}\n    aliases:\n      - {title.lower()}\n    url: {url}\n",
+        encoding="utf-8",
+    )
+    container.config_dir = tmp_path
+    graph = build_main_graph(container)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": message},
+        {"configurable": {"thread_id": "compensation-resource-test"}},
+    )
+    assert result["intent"] == "compensation_resources"
+    assert f"[**{title}**]({url})" in result["response"]
+    assert container.llm.calls == []
 
 
 @pytest.mark.parametrize(
@@ -473,6 +520,93 @@ def test_certification_course_questions_use_only_the_workbook(
         assert workbook_name in result["response"]
         assert "hasn't been imported" in result["response"]
         assert not result["citations"]
+
+
+def test_aws_certification_catalog_returns_all_matching_rows(tmp_path: Path) -> None:
+    workbook_name = "Technical Certification List Revised 30-03-2026.xlsx"
+    catalog = PolicyDocument(
+        document_id="catalog",
+        name=workbook_name,
+        source="zoho_people",
+        updated_at=datetime.now(UTC),
+    )
+    aws_names = [
+        "AWS Certified AI Practitioner",
+        "AWS Certified Machine Learning Specialty",
+        "AWS Certified Cloud Practitioner",
+        "AWS Certified Solutions Architect Associate",
+        "AWS Certified Developer Associate",
+        "AWS Certified Data Engineer Associate",
+        "AWS Certified Security Specialty",
+    ]
+    container = SimpleNamespace(
+        config_dir=ROOT / "config",
+        retrieval_rules=SimpleNamespace(minimum_score=0.2, result_limit=4),
+        employee_policy_store=SQLiteEmployeePolicyStore(tmp_path / "policy.sqlite3"),
+        policy_document_source=SimpleNamespace(list_documents=lambda _: [catalog]),
+        llm=FakeLLM(),
+    )
+    chunks = [
+        PolicyChunk(
+            chunk_id=f"catalog-{index}",
+            source=workbook_name,
+            text=(
+                f"Worksheet Certifications, row {index + 2}: Certification: {name} | Provider: AWS"
+            ),
+            score=0,
+        )
+        for index, name in enumerate(aws_names)
+    ]
+    chunks[0] = PolicyChunk(
+        chunk_id="catalog-0",
+        source=workbook_name,
+        text=(
+            "Worksheet Certifications, row 2: AWS | Developer | AWS Certified AI Practitioner "
+            "| CNE | P1 | P1 | P2 | 100.0 | 8300.0 | One attempt only "
+            "| 3 years from date of certification | AWS Platform |  | **https:** "
+            "//aws.amazon.com/certification/ai-practitioner/ First populated row: "
+            "Category/ Skill · Role · Certification Name · Vertical · 0-5 years "
+            "· 5-10 years · 10+ years · Cost · Duration · "
+            "Details (Retake attempts, cost of each retake) · Validity · Channel "
+            "· Additional Details · Link"
+        ),
+        score=0,
+    )
+    chunks.append(
+        PolicyChunk(
+            chunk_id="catalog-9",
+            source=workbook_name,
+            text="Worksheet Certifications, row 10: Certification: Azure Fundamentals",
+            score=0,
+        )
+    )
+    container.employee_policy_store.replace_documents("E1001", {"catalog": chunks})
+
+    # Ordinary policy searches retain the configured four-result cap.
+    assert (
+        len(container.employee_policy_store.retrieve("E1001", "AWS", 4, document_ids={"catalog"}))
+        == 4
+    )
+
+    result = build_policy_qa_graph(container).invoke(
+        {"employee_id": "E1001", "message": "list all AWS certifications"}
+    )
+
+    assert not container.llm.calls
+    assert all(name in result["response"] for name in aws_names)
+    assert "Azure Fundamentals" not in result["response"]
+    assert result["citations"] == [workbook_name]
+    assert result["response"].count(f"[{workbook_name}]") == 1
+    assert result["response"].count("### AWS Certified") == len(aws_names)
+    assert "### AWS Certified AI Practitioner\n" in result["response"]
+    assert "**Role:** Developer" in result["response"]
+    assert "**Cost:** 100.0" in result["response"]
+    assert (
+        "**Experience levels:** 0-5 years: P1 · 5-10 years: P1 · 10+ years: P2"
+        in result["response"]
+    )
+    assert "First populated row" not in result["response"]
+    assert "https://aws.amazon.com/certification/ai-practitioner/" in result["response"]
 
 
 def test_core_feature_plugins_run_with_mock_data() -> None:

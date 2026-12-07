@@ -18,6 +18,7 @@ from hr_ai.application.features.attendance_regularization.details import (
     matches_expected_reply,
 )
 from hr_ai.application.features.attendance_status.absences import asks_for_absences
+from hr_ai.application.features.compensation_resources.tools import find_requested_resource
 from hr_ai.application.features.leave_eligibility.graph import LEAVE_DAY_COUNT
 from hr_ai.application.features.leave_request.tools import (
     looks_like_leave_follow_up,
@@ -89,6 +90,8 @@ def route_intent(
     if new_regularization:
         pending = ""
     normalized = _normalize(message)
+    if "compensation_resources" in allowed_intents and find_requested_resource(services, message):
+        return {**cleared_draft, "intent": "compensation_resources"}
     decision = None
     uses_structured_router = services.settings.adapters.get("llm_provider") in {"gemini", "ollama"}
     if (

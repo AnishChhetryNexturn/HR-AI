@@ -26,23 +26,24 @@ def select_certification_catalog(
     services: RuntimeServices, employee_id: str, documents: list[PolicyDocument]
 ) -> PolicyDocument | None:
     def is_catalog_name(name: str) -> bool:
+        normalized_name = name.replace("_", " ").replace("-", " ")
         return name.casefold().endswith((".xlsx", ".xls", ".xlsm")) and bool(
-            re.search(r"\bcertifications?\b", name.replace("_", " "), re.I)
+            re.search(r"\bcertifications?\b|\blearning\s+register\b", normalized_name, re.I)
         )
 
     imported_names = services.employee_policy_store.imported_document_names(employee_id)
-    return max(
-        (
-            document for document in documents
-            if document.name.casefold().endswith((".xlsx", ".xls", ".xlsm"))
-            and (
-                is_catalog_name(document.name)
-                or is_catalog_name(imported_names.get(document.document_id, ""))
-            )
-        ),
-        key=lambda document: document.updated_at,
-        default=None,
-    )
+    candidates = [
+        document
+        for document in documents
+        if document.name.casefold().endswith((".xlsx", ".xls", ".xlsm"))
+        and (
+            is_catalog_name(document.name)
+            or is_catalog_name(imported_names.get(document.document_id, ""))
+        )
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda document: document.updated_at)
 
 
 def retrieve_policy(
@@ -50,6 +51,8 @@ def retrieve_policy(
     query: str,
     employee_id: str,
     documents: list[PolicyDocument],
+    *,
+    all_matches: bool = False,
 ) -> list[PolicyChunk]:
     """Retrieve imported passages only for Zoho files in the employee's current catalog."""
     document_ids = {
@@ -58,5 +61,8 @@ def retrieve_policy(
         if document.source == "zoho_people" and document.importable
     }
     return services.employee_policy_store.retrieve(
-        employee_id, query, services.retrieval_rules.result_limit, document_ids=document_ids
+        employee_id,
+        query,
+        None if all_matches else services.retrieval_rules.result_limit,
+        document_ids=document_ids,
     )

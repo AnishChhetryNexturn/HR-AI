@@ -187,18 +187,44 @@ class ZohoPolicyDocumentSource:
                 if metadata.typ != SheetTypeEnum.WorkSheet:
                     continue
                 sheet = workbook.get_sheet_by_name(metadata.name)
-                first_row = ""
+                headers: list[str] | None = None
+                sheet_rows: list[str] = []
                 for row_number, row in enumerate(sheet.iter_rows(), start=1):
-                    cells = [
-                        " ".join(str(value).split()) if value is not None else "" for value in row
-                    ]
+                    cells = [ZohoPolicyDocumentSource._excel_cell_text(value) for value in row]
                     if not any(cells):
                         continue
-                    line = " | ".join(cells)
-                    prefix = f"Worksheet {metadata.name}, row {row_number}"
-                    if first_row:
-                        rows.append(f"{prefix}: {line}\nFirst populated row: {first_row}")
-                    else:
-                        rows.append(f"{prefix}: {line}")
-                        first_row = line
+                    if headers is None:
+                        headers = cells
+                        continue
+
+                    fields = []
+                    for index, value in enumerate(cells):
+                        if value:
+                            header = (
+                                headers[index]
+                                if index < len(headers) and headers[index]
+                                else f"Column {index + 1}"
+                            )
+                            fields.append(f"{header}: {value}")
+                    if fields:
+                        sheet_rows.append(
+                            f"Worksheet {metadata.name}, row {row_number}: " + " | ".join(fields)
+                        )
+
+                if sheet_rows:
+                    rows.extend(sheet_rows)
+                elif headers is not None:
+                    # Preserve a sheet that contains only a title/header row.
+                    rows.append(
+                        f"Worksheet {metadata.name}, row 1: "
+                        + " | ".join(value for value in headers if value)
+                    )
         return "\n\n".join(rows)
+
+    @staticmethod
+    def _excel_cell_text(value: Any) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return " ".join(str(value).split())

@@ -2,6 +2,7 @@ ignore_terms:
   - a
   - am
   - and
+  - about
   - can
   - for
   - how
@@ -11,6 +12,8 @@ ignore_terms:
   - my
   - of
   - the
+  - tell
+  - take
   - to
   - what
 intents:
@@ -48,6 +51,11 @@ intents:
       - I want to take a half day off
       - cancel a future leave request
       - withdraw my leave request
+      - I need to take some time off next week
+      - put in a leave application for these days
+      - can you help me book a day off
+      - I need to cancel the leave I already requested
+      - take back my upcoming leave application
     direct_examples:
       - apply for leave
       - can you apply a leave
@@ -76,6 +84,11 @@ intents:
       - check my previous regularization requests
       - show my regularization history
       - what is the status of my regularization request
+      - I forgot to punch out and need to correct it
+      - my attendance entry is missing for yesterday
+      - I need to fix an incorrect clock-in time
+      - list the attendance corrections I submitted
+      - was my attendance correction approved
     direct_examples:
       - apply for regularization
       - can you check my previous regularization requests
@@ -106,11 +119,17 @@ intents:
       - list upcoming holidays
       - what are my optional holidays
       - show the holiday calendar
+      - are there any holidays next month
+      - which holidays can I choose from
+      - show me the dates of public holidays
   attendance_status:
     examples:
       - am I currently checked in or checked out
       - did I clock in today
       - show my punches for today
+      - what time did I start work today
+      - do I have an attendance punch for this morning
+      - show the times I checked in and out
     direct_examples:
       - am i checked in
       - am i checked out
@@ -135,6 +154,9 @@ intents:
       - clock out now
       - start my shift
       - end my shift
+      - record my check-in
+      - mark me as checked out
+      - start tracking my workday
     direct_examples:
       - check me in
       - check in
@@ -165,12 +187,19 @@ intents:
       - am I eligible for leave
       - am I eligible for 2 days of annual leave
       - check my leave balance for a request
+      - can I afford to take three days off with my balance
+      - do I have enough leave for these dates
+      - will this leave request exceed my available days
   leave_data:
     examples:
       - show my leave balance
       - list my leave requests
       - what is the status of my leave request
       - show my leave history
+      - how many days off do I still have
+      - what leave applications have I submitted
+      - tell me whether my leave request is pending
+      - show the leave I have used this year
     exact_examples:
       - check my leave
     direct_examples:
@@ -190,6 +219,9 @@ intents:
       - show me my profile
       - what details are on my employee record
       - show my work email
+      - what department am I in
+      - who is my manager
+      - what phone number do you have for me
     exact_examples:
       - my profile
       - show my profile
@@ -201,6 +233,9 @@ intents:
     examples:
       - update my phone number
       - change my address
+      - I have a new phone number to add to my profile
+      - how can I change my contact details
+      - update the address on my employee record
     direct_examples:
       - update phone
       - change phone
@@ -214,6 +249,9 @@ intents:
     examples:
       - what is the leave policy
       - explain medical leave
+      - what does the company policy say about taking sick leave
+      - explain the rules for annual leave
+      - what are the guidelines for certification expenses
     exact_examples:
       - tell me about leave policies
       - tell me about leave policy
@@ -230,6 +268,9 @@ intents:
       - show me the available policy files
       - import a policy document
       - import the certification policy file
+      - which HR policy files are available
+      - show the documents HR has uploaded
+      - refresh the policy documents
     direct_examples:
       - what policy documents do you have
       - sync company policies
@@ -243,6 +284,42 @@ intents:
       - list available files
       - list available policy files
       - show me the available policy files
+  compensation_resources:
+    examples:
+      - where can I find the reimbursement form
+      - link to certification reimbursement
+      - how do I claim an expense
+      - where do I submit a reimbursement
+      - can I get the reimbursement application link
+      - I need the form for claiming a work expense
+      - how can I get my course fees reimbursed
+      - where can I apply for certification fee reimbursement
+      - share the link for education reimbursement
+      - open the expense claim page
+      - I want to claim my certification costs
+    direct_examples:
+      - reimbursement form
+      - certification reimbursement
+      - expense claim form
+      - reimbursement link
+      - expense reimbursement
+      - claim expenses
+      - submit expenses
+      - reimbursement application
+      - expense claim
+      - certification claim
+      - certification fees
+      - course fee reimbursement
+      - education reimbursement
+      - professional development reimbursement
+      - training reimbursement
+      - tuition reimbursement
+    exact_examples:
+      - reimbursement form
+      - certification reimbursement
+      - expense reimbursement form
+      - certification reimbursement form
+      - expense claim form
   other_employee:
     examples: []
   out_of_scope:

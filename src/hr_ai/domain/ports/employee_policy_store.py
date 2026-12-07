@@ -20,7 +20,7 @@ class EmployeePolicyStore(Protocol):
         self,
         employee_id: str,
         query: str,
-        limit: int,
+        limit: int | None,
         *,
         document_ids: set[str] | None = None,
     ) -> list[PolicyChunk]: ...
