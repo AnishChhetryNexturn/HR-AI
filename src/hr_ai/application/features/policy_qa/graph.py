@@ -229,7 +229,7 @@ def _certification_catalog_answer(chunks: list[PolicyChunk]) -> str:
             for title, entry_source, details in entries
             if entry_source == source
         ]
-        sections.append(f"## From [{source}]\n\n" + "\n\n".join(records))
+        sections.append(f"## From [{source}]\n\n" + "\n\n---\n\n".join(records))
     return "Matching certification entries:\n\n" + "\n\n".join(sections)
 
 
