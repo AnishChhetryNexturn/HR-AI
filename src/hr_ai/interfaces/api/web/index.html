@@ -138,6 +138,7 @@
       .message.user { align-self: flex-end; border-top-right-radius: 4px; color: white; background: var(--green); }
       .message-body p, .message-body ul, .message-body ol { margin: 0; }
       .message-body > :not(:first-child) { margin-top: 8px; }
+      .message-body > hr.message-divider { margin: 18px 0; border: 0; border-top: 1px solid var(--line); }
       .message-body ul, .message-body ol { padding-inline-start: 20px; white-space: normal; }
       .message-body h3 { font-size: 1.05em; line-height: 1.4; margin: 0; }
       .message.assistant li::marker { color: var(--green); }
@@ -477,13 +478,23 @@
             return number ? `<sup class="message-citation">[${number}]</sup>` : match;
           })
           .replace(/\*\*(\S(?:[^*]*?\S)?)\*\*|\*\*/g, (_, bold) =>
-            bold === undefined ? "" : "<strong>" + bold + "</strong>");
+            bold === undefined ? "" : "<strong>" + bold + "</strong>")
+          .replace(/(?<![="'(])https?:\/\/[^\s<]+/g, (candidate) => {
+            const trailing = candidate.match(/[.,!?;:]+$/)?.[0] || "";
+            const url = candidate.slice(0, candidate.length - trailing.length);
+            return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${trailing}`;
+          });
         const blocks = [];
         let list = null;
         for (const raw of String(value ?? "").split(/\r\n?|\n/)) {
           const line = raw.trim();
           if (!line) {
             list = null;
+            continue;
+          }
+          if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line)) {
+            list = null;
+            blocks.push('<hr class="message-divider">');
             continue;
           }
           const heading = /^#{1,6}\s+(.+)$/.exec(line);

@@ -598,6 +598,7 @@ def test_aws_certification_catalog_returns_all_matching_rows(tmp_path: Path) -> 
     assert result["citations"] == [workbook_name]
     assert result["response"].count(f"[{workbook_name}]") == 1
     assert result["response"].count("### AWS Certified") == len(aws_names)
+    assert result["response"].count("\n\n---\n\n") == len(aws_names) - 1
     assert "### AWS Certified AI Practitioner\n" in result["response"]
     assert "**Role:** Developer" in result["response"]
     assert "**Cost:** 100.0" in result["response"]
