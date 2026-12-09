@@ -2,7 +2,7 @@ from calendar import monthrange
 from datetime import date, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from hr_ai.application.attendance import current_attendance_time
@@ -28,8 +28,9 @@ from hr_ai.domain.entities.regularization import (
     MissingPunch,
     RegularizationRequest,
 )
-from hr_ai.domain.errors import ConflictError, NotFoundError, ValidationError
+from hr_ai.domain.errors import ConflictError, IntegrationError, NotFoundError, ValidationError
 from hr_ai.domain.ports.attendance_repo import RegularizationRepository
+from hr_ai.infrastructure.hrms.zoho_people.attendance import ZohoAttendanceRepository
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
 from hr_ai.interfaces.api.schemas import (
     LeaveBalanceResponse,
@@ -288,6 +289,50 @@ def get_today_attendance(
         return container.attendance_repo.get_entries(employee_id, today, today)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/attendance/regularization/status-diagnostics/{request_id}", include_in_schema=False)
+def get_regularization_status_diagnostics(
+    request_id: str,
+    request: Request,
+    response: Response,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> dict[str, object]:
+    container = get_container(request)
+    if not container.settings.regularization_status_diagnostics:
+        raise HTTPException(status_code=404, detail="Regularization diagnostics are disabled")
+    employee_id = _employee_id(request, credentials)
+    repository = container.attendance_repo
+    if not isinstance(repository, ZohoAttendanceRepository):
+        raise HTTPException(status_code=503, detail="This diagnostic requires Zoho People")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        payload = repository.get_regularization_status_diagnostics(employee_id, request_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except IntegrationError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={"zoho_http_status": exc.status_code, "zoho_code": exc.provider_code},
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail="Zoho returned invalid JSON.") from exc
+    form_id = "70809000000136001"
+    return {
+        "zoho_response": payload,
+        "approval_timeline": {
+            "probe": repository.probe_regularization_approval_details(
+                employee_id,
+                request_id,
+                form_id,
+                container.settings.regularization_approval_form_link_name,
+            ),
+            "request_url": (
+                "https://people.zoho.in/nexturn/zp#attendance/entry/regularization/"
+                f"viewmyrequest-formId:{form_id}/recordId:{request_id}"
+            ),
+        },
+    }
 
 
 @router.post("/attendance/regularization/preview")

@@ -147,6 +147,7 @@ intents:
       No, I can only look up your recorded punches. To record a check-in or check-out,
       open **Attendance** in **Zoho People**.
       I can tell you what's already recorded if you ask "Am I checked in?"
+      Please contact HR for further clarification.
     examples:
       - check me in
       - check me out
@@ -284,42 +285,6 @@ intents:
       - list available files
       - list available policy files
       - show me the available policy files
-  compensation_resources:
-    examples:
-      - where can I find the reimbursement form
-      - link to certification reimbursement
-      - how do I claim an expense
-      - where do I submit a reimbursement
-      - can I get the reimbursement application link
-      - I need the form for claiming a work expense
-      - how can I get my course fees reimbursed
-      - where can I apply for certification fee reimbursement
-      - share the link for education reimbursement
-      - open the expense claim page
-      - I want to claim my certification costs
-    direct_examples:
-      - reimbursement form
-      - certification reimbursement
-      - expense claim form
-      - reimbursement link
-      - expense reimbursement
-      - claim expenses
-      - submit expenses
-      - reimbursement application
-      - expense claim
-      - certification claim
-      - certification fees
-      - course fee reimbursement
-      - education reimbursement
-      - professional development reimbursement
-      - training reimbursement
-      - tuition reimbursement
-    exact_examples:
-      - reimbursement form
-      - certification reimbursement
-      - expense reimbursement form
-      - certification reimbursement form
-      - expense claim form
   other_employee:
     examples: []
   out_of_scope:

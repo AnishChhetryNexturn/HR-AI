@@ -1,6 +1,8 @@
 import re
 
 from hr_ai.application.runtime import RuntimeServices
+from hr_ai.domain.ports.employee_repo import ReportingLeadOptions
+from hr_ai.domain.services.reporting_leads import REPORTING_LEAD_FIELDS
 
 PROFILE_FIELD_LABELS = {
     "phone": "personal mobile number",
@@ -10,6 +12,8 @@ PROFILE_FIELD_LABELS = {
     "nickname": "nickname",
     "personal_email": "personal email address",
     "nearest_airport_city": "nearest major city with an airport",
+    "reporting_lead": "Reporting Lead",
+    "project_lead": "Project Lead",
 }
 
 _FIELD_ALIASES = {
@@ -24,6 +28,8 @@ _FIELD_ALIASES = {
     "nearest major city name with airport": "nearest_airport_city",
     "nearest major city with airport": "nearest_airport_city",
     "nearest airport city": "nearest_airport_city",
+    "reporting to": "reporting_lead",
+    "second reporting to": "project_lead",
 }
 
 
@@ -76,6 +82,12 @@ def asks_about_editable_profile_fields(message: str) -> bool:
 
 def editable_profile_fields(services: RuntimeServices) -> dict[str, str]:
     fields = services.field_policy.editable_fields
+    supports_lookups = isinstance(services.employee_repo, ReportingLeadOptions)
+    fields = {
+        field: constraints
+        for field, constraints in fields.items()
+        if field not in REPORTING_LEAD_FIELDS or supports_lookups
+    }
     if services.settings.adapters.get("employee_repo") == "zoho_people":
         mappings = services.settings.zoho.get("profile_update_fields", {})
         fields = {
@@ -92,6 +104,10 @@ def match_profile_field(text: str, labels: dict[str, str]) -> str | None:
     if alias in labels:
         return alias
     return next(
-        (field for field, label in labels.items() if name in {field.replace("_", " "), label}),
+        (
+            field
+            for field, label in labels.items()
+            if name in {field.replace("_", " "), label.casefold()}
+        ),
         None,
     )

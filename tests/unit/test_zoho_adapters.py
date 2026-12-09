@@ -42,6 +42,53 @@ def _client(handler: httpx.MockTransport) -> tuple[ZohoPeopleClient, httpx.Clien
     return ZohoPeopleClient(TokenProvider(), "https://people.zoho.in", http_client), http_client
 
 
+@pytest.mark.parametrize("owner_id", ["zoho-record-1", "different-employee"])
+def test_regularization_diagnostic_returns_only_owned_raw_payload(owner_id: str) -> None:
+    payload = {"status": 0, "result": [{"recordId": "123", "employeeErecno": owner_id}]}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path.endswith("/getRegularizationRecords")
+        assert request.url.params["recordId"] == "123"
+        return httpx.Response(200, json=payload)
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    with http_client:
+        repository = ZohoAttendanceRepository(client, set(), set(), set())
+        if owner_id == "zoho-record-1":
+            assert repository.get_regularization_status_diagnostics("E1001", "123") == payload
+        else:
+            with pytest.raises(NotFoundError):
+                repository.get_regularization_status_diagnostics("E1001", "123")
+
+
+def test_regularization_approval_probe_resolves_form_and_preserves_zoho_error() -> None:
+    rejection = {"response": {"status": 1, "message": "Example Zoho rejection"}}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            assert request.url.path == "/people/api/forms"
+            return httpx.Response(
+                200,
+                json={"response": {"result": [{"componentId": 789, "formLinkName": "Example"}]}},
+            )
+        assert request.method == "POST"
+        assert request.url.path == "/people/api/getApprovalDetails"
+        assert parse_qs(request.content.decode()) == {
+            "formId": ["789"],
+            "formLinkName": ["Example"],
+            "recordId": ["123"],
+        }
+        return httpx.Response(200, json=rejection)
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    with http_client:
+        repository = ZohoAttendanceRepository(client, set(), set(), set())
+        result = repository.probe_regularization_approval_details("E1001", "123", "789", "")
+        assert result["stage"] == "approval_details"
+        assert result["zoho_response"] == rejection
+
+
 def _employee_response() -> dict[str, object]:
     return {
         "response": {
@@ -64,6 +111,47 @@ def _employee_response() -> dict[str, object]:
             ],
         }
     }
+
+
+@pytest.mark.parametrize(
+    ("field", "label", "display"),
+    [
+        ("reporting_lead", "Reporting_To", "example.lead@example.test"),
+        ("project_lead", "Second_Reporting_To", "804 - Example - Lead"),
+    ],
+)
+def test_zoho_writes_reporting_lookup_id(field: str, label: str, display: str) -> None:
+    employee_data = _employee_response()
+    record = employee_data["response"]["result"][0]["zoho-record-1"][0]
+    option_id = "70809000005226469"
+    options = {"Option360": {"Value": display, "Id": option_id}}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/components"):
+            return httpx.Response(
+                200,
+                json={
+                    "response": {
+                        "status": 0,
+                        "result": [{"comptype": "Lookup", "labelname": label, "Options": options}],
+                    }
+                },
+            )
+        if request.method == "POST":
+            values = json.loads(parse_qs(request.content.decode())["inputData"][0])
+            assert values == {label: option_id}
+            record.update({label: display, f"{label}.ID": option_id})
+            return httpx.Response(200, json={"response": {"status": 0}})
+        return httpx.Response(200, json=employee_data)
+
+    client, http_client = _client(httpx.MockTransport(respond))
+    with http_client:
+        repository = ZohoEmployeeRepository(client, {}, {field: label})
+        assert repository.get_reporting_lead_options("E1001", field) == {option_id: display}
+        repository.update_profile("E1001", {field: option_id})
+        options.clear()
+        with pytest.raises(ValidationError, match="no longer available"):
+            repository.update_profile("E1001", {field: option_id})
 
 
 def test_zoho_employee_reads_and_updates_only_mapped_profile_fields() -> None:

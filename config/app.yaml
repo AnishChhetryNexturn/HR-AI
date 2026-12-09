@@ -60,6 +60,8 @@ zoho:
     present_address: Present_Address
     personal_email: personal_email_id
     nearest_airport_city: Nearest_major_city_name_with_Airport
+    reporting_lead: Reporting_To
+    project_lead: Second_Reporting_To
   # Zoho leave labels must match the names configured in the organization.
   leave_type_names:
     bereavement: Bereavement Leave

@@ -13,3 +13,7 @@ editable_fields:
     max_length: 254
   nearest_airport_city:
     max_length: 120
+  reporting_lead:
+    max_length: 254
+  project_lead:
+    max_length: 254

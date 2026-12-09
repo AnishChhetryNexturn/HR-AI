@@ -363,6 +363,82 @@ class ZohoAttendanceRepository:
             raise NotFoundError("Regularization request was not found.")
         return records[request_id]
 
+    def get_regularization_status_diagnostics(
+        self, employee_id: str, request_id: str
+    ) -> dict[str, object]:
+        """Return Zoho JSON for a verified employee-owned request before parsing status."""
+        if not request_id.isascii() or not request_id.isdecimal():
+            raise NotFoundError("Regularization request was not found.")
+        owner_id = self._client.token_provider.get_employee_record_id(employee_id)
+        payload = self._fetch_regularization_records(employee_id, {"recordId": request_id})
+        rows = payload.get("result")
+        if (
+            not owner_id
+            or not isinstance(rows, list)
+            or not rows
+            or any(
+                not isinstance(row, dict)
+                or str(row.get("recordId")) != request_id
+                or str(row.get("employeeErecno")) != owner_id
+                for row in rows
+            )
+        ):
+            raise NotFoundError("Regularization request ownership could not be verified.")
+        return payload
+
+    def probe_regularization_approval_details(
+        self, employee_id: str, request_id: str, form_id: str, form_link_name: str
+    ) -> dict[str, object]:
+        """Probe approval details after the caller verifies regularization ownership."""
+        stage = "form_lookup"
+        try:
+            form_link_name = form_link_name.strip()
+            if not form_link_name:
+                forms = self._client.get(employee_id, "/people/api/forms")
+                envelope = forms.get("response")
+                rows = envelope.get("result") if isinstance(envelope, dict) else None
+                if isinstance(rows, list):
+                    for row in rows:
+                        if isinstance(row, dict) and str(row.get("componentId")) == form_id:
+                            name = row.get("formLinkName")
+                            if isinstance(name, str):
+                                form_link_name = name.strip()
+                            break
+                if not form_link_name:
+                    return {
+                        "stage": stage,
+                        "form_id": form_id,
+                        "error": "Zoho did not list the regularization form link name.",
+                    }
+            stage = "approval_details"
+            payload = self._client.post(
+                employee_id,
+                "/people/api/getApprovalDetails",
+                data={
+                    "formLinkName": form_link_name,
+                    "formId": form_id,
+                    "recordId": request_id,
+                },
+                allow_api_error_status=True,
+            )
+        except IntegrationError as exc:
+            return {
+                "stage": stage,
+                "error": str(exc),
+                "zoho_http_status": exc.status_code,
+                "zoho_code": exc.provider_code,
+            }
+        except RuntimeError as exc:
+            return {"stage": stage, "error": str(exc)}
+        return {"stage": stage, "form_link_name": form_link_name, "zoho_response": payload}
+
+    def _fetch_regularization_records(
+        self, employee_id: str, params: dict[str, str]
+    ) -> dict[str, object]:
+        return self._client.get_allowing_api_error_status(
+            employee_id, "/people/api/attendance/getRegularizationRecords", params=params
+        )
+
     def _regularization_records(
         self, employee_id: str, start: date, end: date
     ) -> dict[str, RegularizationRequest]:
@@ -384,10 +460,9 @@ class ZohoAttendanceRepository:
         index = 1
         by_id = "recordId" in params
         while True:
-            response = self._client.get_allowing_api_error_status(
+            response = self._fetch_regularization_records(
                 employee_id,
-                "/people/api/attendance/getRegularizationRecords",
-                params=params if by_id else {**params, "startIndex": str(index)},
+                params if by_id else {**params, "startIndex": str(index)},
             )
             rows = response.get("result")
             if str(response.get("status")) != "0" or not isinstance(rows, list):

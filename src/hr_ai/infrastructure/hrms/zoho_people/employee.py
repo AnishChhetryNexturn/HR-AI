@@ -8,12 +8,14 @@ from hr_ai.domain.errors import (
     NotFoundError,
     ProfileVerificationError,
     RequestRejectedError,
+    ValidationError,
 )
 from hr_ai.domain.services.profile_address import (
     ADDRESS_COMPONENTS,
     ADDRESS_FIELDS,
     parse_profile_address,
 )
+from hr_ai.domain.services.reporting_leads import REPORTING_LEAD_FIELDS
 from hr_ai.infrastructure.hrms.zoho_people.client import ZohoPeopleClient
 
 
@@ -43,6 +45,26 @@ class ZohoEmployeeRepository:
             raise IntegrationError("Zoho People did not return Employee form field metadata")
         return [component for component in components if isinstance(component, dict)]
 
+    def get_reporting_lead_options(self, employee_id: str, field: str) -> dict[str, str]:
+        label = self._profile_update_fields.get(field)
+        if field not in REPORTING_LEAD_FIELDS or not label:
+            raise ValueError("No reporting lookup is configured for this field")
+        for component in self._field_components(employee_id):
+            if component.get("labelname") != label:
+                continue
+            options = component.get("Options")
+            if component.get("comptype") == "Lookup" and isinstance(options, dict):
+                return {
+                    option["Id"]: option["Value"]
+                    for option in options.values()
+                    if isinstance(option, dict)
+                    and isinstance(option.get("Id"), str)
+                    and re.fullmatch(r"[0-9]+", option["Id"])
+                    and isinstance(option.get("Value"), str)
+                    and option["Value"].strip()
+                }
+        raise IntegrationError("Zoho People did not return choices for this reporting lookup")
+
     def _map_employee(self, employee_id: str, record_id: str, record: dict[str, Any]) -> Employee:
         fields = self._employee_fields
         attributes = {
@@ -59,8 +81,24 @@ class ZohoEmployeeRepository:
                 "personal_email",
                 "nearest_airport_city",
             }
-            and (value := self._profile_value(attribute, record.get(field_name)))
+            and (
+                value := self._profile_value(
+                    attribute,
+                    record.get(f"{field_name}.childValues", record.get(field_name))
+                    if attribute in ADDRESS_FIELDS
+                    else record.get(field_name),
+                )
+            )
         }
+        attributes.update(
+            {
+                field: value
+                for field in REPORTING_LEAD_FIELDS
+                if (label := self._profile_update_fields.get(field))
+                and (value := self._text(record.get(label)))
+                and value != self._text(record.get(f"{label}.ID"))
+            }
+        )
         first_name = self._text(record.get(fields.get("first_name", "FirstName")))
         last_name = self._text(record.get(fields.get("last_name", "LastName")))
         email = self._text(record.get(fields.get("email", "EmailID")))
@@ -83,7 +121,19 @@ class ZohoEmployeeRepository:
         unsupported = set(changes) - self._profile_update_fields.keys()
         if unsupported:
             raise ValueError(f"No Zoho field mapping configured for {sorted(unsupported)}")
-        record_id, _record = self._find_record(employee_id=employee_id)
+        record_id, record = self._find_record(employee_id=employee_id)
+        reporting_changes = changes.keys() & REPORTING_LEAD_FIELDS
+        if reporting_changes:
+            lead_ids = [
+                changes.get(field)
+                or self._text(record.get(f"{self._profile_update_fields.get(field)}.ID"))
+                for field in REPORTING_LEAD_FIELDS
+            ]
+            if lead_ids[0] and lead_ids[0] == lead_ids[1]:
+                raise ValidationError("Reporting Lead and Project Lead cannot be the same person")
+        for field in reporting_changes:
+            if changes[field] not in self.get_reporting_lead_options(employee_id, field):
+                raise ValidationError("This reporting lead is no longer available in Zoho People")
         input_data = {
             self._profile_update_fields[field]: (
                 parse_profile_address(value) if field in ADDRESS_FIELDS else value
@@ -131,7 +181,9 @@ class ZohoEmployeeRepository:
         resolved = record.copy()
         missing = {}
         for field, label in read_labels.items():
-            if label not in record:
+            if label not in record and (
+                field not in REPORTING_LEAD_FIELDS or f"{label}.ID" not in record
+            ):
                 write_label = self._profile_update_fields.get(field, label)
                 if write_label in record:
                     resolved[label] = record[write_label]
@@ -158,6 +210,8 @@ class ZohoEmployeeRepository:
         return resolved
 
     def _read_back_value(self, field: str, record: dict[str, Any], label: str) -> object:
+        if field in REPORTING_LEAD_FIELDS:
+            return record.get(f"{label}.ID")
         if field in ADDRESS_FIELDS:
             for candidate in (label, self._profile_update_fields.get(field, label)):
                 child_key = f"{candidate}.childValues"

@@ -71,9 +71,17 @@ class ZohoPeopleClient:
         data: dict[str, str] | None = None,
         *,
         params: dict[str, str] | None = None,
+        allow_api_error_status: bool = False,
     ) -> dict[str, object]:
         """Send a form-encoded POST request as the authenticated employee."""
-        result = self._request("POST", employee_id, path, params=params, data=data)
+        result = self._request(
+            "POST",
+            employee_id,
+            path,
+            params=params,
+            data=data,
+            allow_api_error_status=allow_api_error_status,
+        )
         if result is None:
             raise RuntimeError("Zoho People API returned an invalid response")
         return result
