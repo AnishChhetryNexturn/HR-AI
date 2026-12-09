@@ -18,7 +18,7 @@ from hr_ai.application.features.attendance_regularization.details import (
     matches_expected_reply,
 )
 from hr_ai.application.features.attendance_status.absences import asks_for_absences
-from hr_ai.application.features.compensation_resources.tools import find_requested_resource
+from hr_ai.application.features.attendance_status.loss_of_pay import asks_about_loss_of_pay
 from hr_ai.application.features.leave_eligibility.graph import LEAVE_DAY_COUNT
 from hr_ai.application.features.leave_request.tools import (
     looks_like_leave_follow_up,
@@ -40,6 +40,7 @@ from hr_ai.application.request_history import (
 from hr_ai.application.runtime import RuntimeServices
 from hr_ai.application.structured_chat import OPERATIONS, interpret_request
 from hr_ai.domain.services.profile_address import ADDRESS_FIELDS
+from hr_ai.domain.services.reporting_leads import REPORTING_LEAD_FIELDS
 
 _OTHER_EMPLOYEE_RESPONSE = (
     "Viewing or changing another employee's details or submitting requests on their behalf "
@@ -90,8 +91,6 @@ def route_intent(
     if new_regularization:
         pending = ""
     normalized = _normalize(message)
-    if "compensation_resources" in allowed_intents and find_requested_resource(services, message):
-        return {**cleared_draft, "intent": "compensation_resources"}
     decision = None
     uses_structured_router = services.settings.adapters.get("llm_provider") in {"gemini", "ollama"}
     if (
@@ -127,6 +126,25 @@ def route_intent(
         )
 
     operation = decision.operation if decision is not None else None
+    if (
+        "attendance_status" in allowed_intents
+        and operation in {None, "out_of_scope", "policy.answer", "attendance.absences"}
+        and asks_about_loss_of_pay(message)
+    ):
+        return {
+            **cleared_draft,
+            "intent": "attendance_status",
+            "structured_operation": {
+                **(
+                    decision.model_dump(
+                        mode="json", include={"start_date", "end_date"}, exclude_none=True
+                    )
+                    if operation == "attendance.absences" and decision is not None
+                    else {}
+                ),
+                "operation": "attendance.lop",
+            },
+        }
     if (
         "policy_qa" in allowed_intents
         and operation in {None, "out_of_scope"}
@@ -221,6 +239,10 @@ def route_intent(
             return {"intent": "profile_update", **cleared_draft}
         if pending == "profile_update" and (
             match_profile_field(message, editable_profile_fields(services))
+            or (
+                state.get("awaiting_detail") in REPORTING_LEAD_FIELDS
+                and re.fullmatch(r"[\w@.'+ -]{1,254}", message.strip())
+            )
             or (
                 state.get("awaiting_detail") in ADDRESS_FIELDS
                 and re.match(r"^address line 1\s*:", message.strip(), re.IGNORECASE)

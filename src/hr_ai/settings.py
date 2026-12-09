@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     database: dict[str, str] = Field(default_factory=dict)
     conversation_history_limit: int = Field(default=8, ge=0)
     config_dir: str = "config"
+    regularization_status_diagnostics: bool = False
+    regularization_approval_form_link_name: str = ""
 
     @classmethod
     def from_yaml(cls, path: Path | None = None) -> "Settings":

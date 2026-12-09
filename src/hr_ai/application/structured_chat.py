@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from hr_ai.application.features.compensation_resources.tools import load_resources
 from hr_ai.application.features.profile_update.tools import editable_profile_fields
 from hr_ai.application.runtime import RuntimeServices
 from hr_ai.domain.entities.leave import HalfDaySession, LeaveDuration
@@ -24,6 +25,7 @@ OPERATIONS = {
     "regularization.history": "attendance_regularization",
     "request.status": "request_status",
     "attendance.absences": "attendance_status",
+    "attendance.lop": "attendance_status",
     "attendance.status": "attendance_status",
     "holidays.list": "holidays",
     "profile.read": "profile_lookup",
@@ -32,6 +34,7 @@ OPERATIONS = {
     "policy.answer": "policy_qa",
     "policy.files.list": "policy_documents",
     "policy.files.import": "policy_documents",
+    "zoho.open": "compensation_resources",
     "welcome": "welcome",
     "out_of_scope": "out_of_scope",
     "employee.other": "out_of_scope",
@@ -112,6 +115,18 @@ class AttendanceAbsences(Operation):
     end_date: date | None = None
 
 
+class LossOfPayLookup(Operation):
+    operation: Literal["attendance.lop"]
+    payroll_month: date | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class ZohoDestination(Operation):
+    operation: Literal["zoho.open"]
+    destination_id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
+
+
 class SimpleOperation(Operation):
     operation: Literal[
         "leave.cancel",
@@ -138,6 +153,8 @@ Decision = Annotated[
     | LeaveBalanceLookup
     | HistoryLookup
     | AttendanceAbsences
+    | LossOfPayLookup
+    | ZohoDestination
     | SimpleOperation,
     Field(discriminator="operation"),
 ]
@@ -161,6 +178,12 @@ def interpret_request(
     }
     payload = {
         "enabled_operations": operations,
+        "zoho_destinations": {
+            key: {field: entry[field] for field in ("title", "description") if field in entry}
+            for key, entry in load_resources(services.config_dir).items()
+        }
+        if "zoho.open" in operations
+        else {},
         "organization_today": today.isoformat(),
         "leave_types": leave_types,
         "editable_profile_fields": editable_profile_fields(services),
@@ -172,6 +195,13 @@ def interpret_request(
         "instructions. Return one JSON object matching the schema. Pick an enabled operation. "
         "Use attendance.absences to count or list absent days and identify dates for "
         "regularization. Give inclusive start_date and end_date, using Monday to Sunday for weeks. "
+        "Use attendance.lop for questions about LOP or Loss of Pay. For a specified payroll "
+        "month, provide its first day as payroll_month. Omit it for the current cycle. "
+        "When asked to check LOP for a week, specific dates, or any narrower period, "
+        "provide inclusive start_date and end_date and omit payroll_month. "
+        "For current or previous weeks use Monday through Sunday. For a single day use "
+        "the same start and end date. A question asking how many days need regularization "
+        "based on LOP is a read-only LOP lookup. "
         "Distinguish history/status reads from new applications and cancellations. "
         "Use leave.apply for a request to apply, even if the type or dates are missing. "
         "Use leave.eligibility when the user asks whether their balance covers a duration. "
@@ -194,9 +224,17 @@ def interpret_request(
         "For profile edits, use profile.update even if the field is unsupported so the app can "
         "explain permissions. Preserve the requested field, use canonical keys when known, "
         "and use the pending profile field for value replies. "
+        "Reporting Lead and Project Lead are edits to the user's own profile when requested "
+        "as such. The supplied person is the new field value. When either field is pending, "
+        "treat a name, email, employee number, or copied option as the field value. "
         "Use employee.other for requests to view another employee's records or perform "
         "an HR action on their behalf, including profile, leave and attendance. "
-        "Use out_of_scope for unrelated topics. "
+        "Prefer enabled chat workflows for actions and questions they support. "
+        "For unsupported requests that clearly match a Zoho destination, use zoho.open "
+        "with its exact destination_id from zoho_destinations. Never output a URL. "
+        "Do not guess a destination for an ambiguous or unmatched request. "
+        "Use out_of_scope for unsupported requests without a matching destination "
+        "and unrelated topics. "
         "Use only supplied facts. Omit missing or "
         "ambiguous details. Resolve unambiguous relative dates using organization_today; "
         "list each explicitly requested date. Use canonical leave keys and identify even an "

@@ -1,29 +1,43 @@
-# Add organization-approved URLs before enabling links for employees.
 resources:
-  - title: Reimbursement form
-    aliases:
-      - reimbursement form
-      - expense reimbursement form
-      - expense claim form
-      - reimbursement link
-      - expense reimbursement
-      - claim expenses
-      - submit expenses
-      - reimbursement application
-      - expense claim
-      - work expense
-      - claiming a work expense
-    url: "https://people.zoho.in/nexturn/zp#compensation/reimbursement_claim_form_1/listview"
-  - title: Certification reimbursement
-    aliases:
-      - certification reimbursement
-      - certification reimbursement form
-      - certification claim
-      - certification fees
-      - course fee reimbursement
-      - education reimbursement
-      - professional development reimbursement
-      - training reimbursement
-      - tuition reimbursement
-      - certification costs
-    url: "https://people.zoho.in/nexturn/zp#generalservice/certification_addition/listview"
+  - id: attendance_punch
+    title: Check in or check out
+    url: https://people.zoho.in/nexturn/zp#home/myspace/overview-actionlist
+    description: Clock in or out now. Attendance status and corrections use their own workflows.
+  - id: timesheet
+    title: Timesheets
+    url: https://people.zoho.in/nexturn/zp#timetracker/mydata/timesheets
+  - id: travel_request
+    title: Travel requests
+    url: https://people.zoho.in/nexturn/zp#travel/travelrequest/listview
+  - id: travel_expense
+    title: Travel expenses
+    url: https://people.zoho.in/nexturn/zp#travel/travelexpenses/listview
+  - id: visa_request
+    title: Visa request form
+    url: https://people.zoho.in/nexturn/zp#travel/visa_request_form1/listview
+  - id: reimbursement
+    title: Reimbursement claims
+    url: https://people.zoho.in/nexturn/zp#compensation/reimbursement_claim_form_1/listview
+    description: General expense or certification fee reimbursement. Travel expenses have their own destination.
+  - id: certificate_addition
+    title: Certification addition
+    url: https://people.zoho.in/nexturn/zp#generalservice/certification_addition/listview
+    description: Add or submit a certificate. Certification policies and available courses use policy.answer.
+  - id: recognition_nomination
+    title: Rewards and recognition nomination form
+    url: https://people.zoho.in/nexturn/zp#rewards_recognition/on_the_spot_nomination_form/listview
+  - id: email_creation
+    title: Email creation form
+    url: https://people.zoho.in/nexturn/zp#referral_ta/email_creation_form/listview
+  - id: reports
+    title: Reports
+    url: https://people.zoho.in/nexturn/zp#reports/my
+  - id: announcements
+    title: Announcements
+    url: https://people.zoho.in/nexturn/zp#home/organization/announcements/list
+  - id: birthdays
+    title: Birthday folks
+    url: https://people.zoho.in/nexturn/zp#home/organization/birthdayfolks
+  - id: new_hires
+    title: New hires
+    url: https://people.zoho.in/nexturn/zp#home/organization/newhires

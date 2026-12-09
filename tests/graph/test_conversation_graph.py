@@ -29,6 +29,48 @@ def make_container(script: dict[str, str] | None = None):
     return container
 
 
+@pytest.mark.parametrize(
+    ("message", "expected_start", "expected_end"),
+    [
+        ("Do I have any LOP?", date(2026, 12, 25), date(2027, 1, 5)),
+        ("Check LOP for September 2026", date(2026, 8, 25), date(2026, 9, 24)),
+        ("How many LOP days this week?", date(2027, 1, 4), date(2027, 1, 5)),
+        ("Check LOP for the first three days of January", date(2027, 1, 1), date(2027, 1, 3)),
+    ],
+)
+def test_lop_checks_payroll_cycle(
+    monkeypatch, message: str, expected_start: date, expected_end: date
+) -> None:
+    from hr_ai.application.features.attendance_status import graph as attendance_graph
+
+    monkeypatch.setattr(
+        attendance_graph, "current_attendance_time", lambda _: datetime(2027, 1, 5, tzinfo=UTC)
+    )
+    decision = (
+        '{"operation":"attendance.lop","start_date":"2027-01-01","end_date":"2027-01-03"}'
+        if "first three days" in message
+        else '{"operation":"out_of_scope"}'
+    )
+    container = make_container({"router": decision})
+    container.settings.adapters["llm_provider"] = "gemini"
+    queried = []
+
+    def get_absent_dates(employee_id: str, start: date, end: date) -> list[date]:
+        queried.append((employee_id, start, end))
+        return [start]
+
+    container.attendance_repo = SimpleNamespace(get_absent_dates=get_absent_dates)
+    graph = build_main_graph(container)
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": message},
+        {"configurable": {"thread_id": "lop-payroll-cycle"}},
+    )
+    assert queried == [("E1001", expected_start, expected_end)]
+    assert result["absent_dates"] == [expected_start.isoformat()]
+    cutoff = expected_end.replace(day=26).strftime("%d %b %Y")
+    assert f"{cutoff}, 11:59 PM" in result["response"]
+
+
 def test_routes_policy_question_with_citation(zoho_policy_catalog) -> None:
     container = zoho_policy_catalog(make_container(), imported=True)
     graph = build_main_graph(container)
@@ -46,19 +88,20 @@ def test_routes_policy_question_with_citation(zoho_policy_catalog) -> None:
         (
             "Where is the reimbursement form?",
             "Reimbursement form",
-            "https://hr.example/forms/reimbursement",
+            "https://people.zoho.in/nexturn/zp#forms/reimbursement",
         ),
         (
             "Link to certification reimbursement",
             "Certification reimbursement",
-            "https://hr.example/forms/certification",
+            "https://people.zoho.in/nexturn/zp#forms/certification",
         ),
     ],
 )
 def test_compensation_resource_requests_return_configured_links(
     tmp_path: Path, message: str, title: str, url: str
 ) -> None:
-    container = make_container()
+    container = make_container({"router": '{"operation":"zoho.open","destination_id":"example"}'})
+    container.settings.adapters["llm_provider"] = "gemini"
     container.employee_repo = SimpleNamespace(
         get_employee=lambda employee_id: Employee(
             employee_id=employee_id,
@@ -72,7 +115,7 @@ def test_compensation_resource_requests_return_configured_links(
         (ROOT / "config" / "intents.yaml").read_text(encoding="utf-8"), encoding="utf-8"
     )
     (tmp_path / "compensation_resources.yaml").write_text(
-        f"resources:\n  - title: {title}\n    aliases:\n      - {title.lower()}\n    url: {url}\n",
+        f"resources:\n  - id: example\n    title: {title}\n    url: {url}\n",
         encoding="utf-8",
     )
     container.config_dir = tmp_path
@@ -83,7 +126,10 @@ def test_compensation_resource_requests_return_configured_links(
     )
     assert result["intent"] == "compensation_resources"
     assert f"[**{title}**]({url})" in result["response"]
-    assert container.llm.calls == []
+    assert "contact HR" in result["response"]
+    assert [role for role, _ in container.llm.calls] == ["router"]
+    assert title in container.llm.calls[0][1]
+    assert url not in container.llm.calls[0][1]
 
 
 @pytest.mark.parametrize(
@@ -142,8 +188,39 @@ def test_profile_update_requires_confirmation_before_write() -> None:
     assert container.employee_repo.get_employee("E1001").attributes["phone"] == "+1-555-0101"
     completed = graph.invoke(Command(resume=True), config)
     assert container.employee_repo.get_employee("E1001").attributes["phone"] == "+1-202-555-0111"
-    assert completed["response"]
+    assert "**Previous** — +1-555-0101" in completed["response"]
+    assert "**Updated** — +1-202-555-0111" in completed["response"]
     assert len(container.auditor.events) == 1
+
+
+def test_reporting_lead_partial_name_then_confirmation_keeps_selected_id() -> None:
+    container = make_container()
+    container.settings.adapters["llm_provider"] = "gemini"
+    container.llm = FakeLLM({"router": '{"operation":"profile.update","field":"project_lead"}'})
+    employee = container.employee_repo.get_employee("E1001")
+    options = {"1001": "804 - Aryan - Raj", "1002": "805 - Aryan - Sharma"}
+    submitted = []
+    container.employee_repo = SimpleNamespace(
+        get_employee=lambda _: employee,
+        get_reporting_lead_options=lambda *_: options.copy(),
+        update_profile=lambda _, changes: submitted.append(changes) or employee,
+    )
+    graph = build_main_graph(container)
+    config = {"configurable": {"thread_id": "reporting-lead-test"}}
+
+    result = graph.invoke(
+        {"employee_id": "E1001", "message": "update my project lead to Ari"}, config
+    )
+    assert "Check the spelling" in result["response"]
+    result = graph.invoke({"employee_id": "E1001", "message": "Ary"}, config)
+    assert all(label in result["response"] for label in options.values())
+    graph.invoke({"employee_id": "E1001", "message": "Ary Ra"}, config)
+    preview = graph.get_state(config).tasks[0].interrupts[0].value
+    assert preview["changes"] == {"project_lead": options["1001"]}
+    assert submitted == []
+    options["1003"] = "806 - Arya - Rao"
+    graph.invoke(Command(resume=True), config)
+    assert submitted == [{"project_lead": "1001"}]
 
 
 def test_low_confidence_policy_refuses_without_answer_or_verifier_call() -> None:

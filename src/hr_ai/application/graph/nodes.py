@@ -84,8 +84,8 @@ def out_of_scope(state: GraphState, services: RuntimeServices) -> dict[str, str]
     if response:
         return {"response": response}
     return {
-        "response": "I don't support that request right now. I can help with supported HR topics. "
-        "Ask what I can do to see the available options."
+        "response": "I don't support that request through chat. Please contact HR for further "
+        "clarification. Ask what I can do to see supported HR topics."
     }
 
 

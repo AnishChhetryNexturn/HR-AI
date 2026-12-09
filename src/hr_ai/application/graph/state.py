@@ -18,6 +18,7 @@ class GraphState(TypedDict, total=False):
     citations: list[str]
     ensure_passed: bool
     pending_changes: dict[str, str]
+    reporting_lead_preview: dict[str, str]
     leave_conflict_ids: list[str]
     last_submitted_request: dict[str, str]
     request_history: str
