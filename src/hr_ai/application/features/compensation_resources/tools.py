@@ -6,7 +6,9 @@ from urllib.parse import urlsplit
 
 import yaml
 
-HR_REFERRAL = "I don't support that request through chat. Please contact HR for further clarification."
+HR_REFERRAL = (
+    "I don't support that request through chat. Please contact HR for further clarification."
+)
 
 
 def load_resources(config_dir: Path) -> dict[str, dict[str, str]]:
@@ -38,14 +40,22 @@ def load_resources(config_dir: Path) -> dict[str, dict[str, str]]:
     return resources
 
 
-def format_resource_response(resource: dict[str, str] | None) -> str:
+def format_resource_response(resource: dict[str, str] | None, *, contact: str = "") -> str:
     if resource is None:
-        return HR_REFERRAL
+        return (
+            f"I don't support that request through chat.\n\n{contact}" if contact else HR_REFERRAL
+        )
     title = resource["title"].replace("[", "").replace("]", "")
     url = resource["url"].replace("(", "%28").replace(")", "%29")
+    if contact:
+        return (
+            "I don't support that request through chat. "
+            f"You can visit [**{title}**]({url}) in Zoho People.\n\n{contact}"
+        )
     return (
         "I don't support that request through chat. "
-        f"You can visit [**{title}**]({url}) in Zoho People or contact HR for further clarification."
+        f"You can visit [**{title}**]({url}) in Zoho People "
+        "or contact HR for further clarification."
     )
 
 

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from hr_ai.application.features.compensation_resources.tools import load_resources
 from hr_ai.application.features.profile_update.tools import editable_profile_fields
+from hr_ai.application.hr_contacts import load_contacts
 from hr_ai.application.runtime import RuntimeServices
 from hr_ai.domain.entities.leave import HalfDaySession, LeaveDuration
 from hr_ai.domain.entities.regularization import RegularizationReason
@@ -35,6 +36,7 @@ OPERATIONS = {
     "policy.files.list": "policy_documents",
     "policy.files.import": "policy_documents",
     "zoho.open": "compensation_resources",
+    "hr.contact": "out_of_scope",
     "welcome": "welcome",
     "out_of_scope": "out_of_scope",
     "employee.other": "out_of_scope",
@@ -122,7 +124,18 @@ class LossOfPayLookup(Operation):
     end_date: date | None = None
 
 
-class ZohoDestination(Operation):
+class ContactSelection(Operation):
+    contact_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{24}$")
+    escalation: bool = False
+
+
+class HRContactLookup(ContactSelection):
+    operation: Literal["hr.contact"]
+    referral: bool = False
+    needs_clarification: bool = False
+
+
+class ZohoDestination(ContactSelection):
     operation: Literal["zoho.open"]
     destination_id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
 
@@ -155,6 +168,7 @@ Decision = Annotated[
     | AttendanceAbsences
     | LossOfPayLookup
     | ZohoDestination
+    | HRContactLookup
     | SimpleOperation,
     Field(discriminator="operation"),
 ]
@@ -178,6 +192,10 @@ def interpret_request(
     }
     payload = {
         "enabled_operations": operations,
+        "hr_contact_topics": {
+            key: {"category": contact.category, "topic": contact.topic}
+            for key, contact in load_contacts(services).items()
+        },
         "zoho_destinations": {
             key: {field: entry[field] for field in ("title", "description") if field in entry}
             for key, entry in load_resources(services.config_dir).items()
@@ -232,6 +250,13 @@ def interpret_request(
         "Prefer enabled chat workflows for actions and questions they support. "
         "For unsupported requests that clearly match a Zoho destination, use zoho.open "
         "with its exact destination_id from zoho_destinations. Never output a URL. "
+        "If that action matches an HR contact topic, also set its exact contact_id. "
+        "For direct questions about who handles an HR topic, use hr.contact. "
+        "For an unsupported HR action with a matching topic and no Zoho destination, "
+        "use hr.contact with referral=true. Select contact_id only from hr_contact_topics. "
+        "If a contact request matches several distinct topics and needs clarification, use "
+        "hr.contact with needs_clarification=true and omit contact_id. "
+        "Set escalation=true only when the user asks for escalation. "
         "Do not guess a destination for an ambiguous or unmatched request. "
         "Use out_of_scope for unsupported requests without a matching destination "
         "and unrelated topics. "
