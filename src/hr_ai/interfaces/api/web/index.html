@@ -113,6 +113,17 @@
       .data-table th { padding: 10px 8px; color: #8a948e; font-size: 9px; font-weight: 750; letter-spacing: .09em; text-align: left; text-transform: uppercase; }
       .data-table td { padding: 13px 8px; border-top: 1px solid #f0f2f0; font-size: 11px; }
       .data-table td:first-child { font-weight: 700; text-transform: capitalize; }
+      .contacts-upload { display: grid; gap: 16px; }
+      .contacts-picker { position: relative; display: grid; justify-items: center; gap: 7px; padding: 24px 14px; border: 1px dashed var(--line); border-radius: 12px; background: var(--green-soft); text-align: center; cursor: pointer; overflow-wrap: anywhere; }
+      .contacts-picker:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
+      .contacts-picker input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+      .contacts-picker svg { width: 26px; height: 26px; color: var(--green); }
+      .contacts-picker span { color: var(--muted); font-size: 12px; }
+      .contacts-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+      .contacts-review { margin-top: 20px; }
+      .contacts-table { overflow: auto; max-height: 380px; margin: 10px 0 16px; }
+      .contacts-table table { min-width: 560px; }
+      .contacts-table th { position: sticky; top: 0; background: var(--green-soft); }
       .policy-file-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
       .file-readiness { display: inline-block; padding: 5px 8px; border-radius: 20px; color: #196b50; background: #e6f3ed; font-size: 9px; font-weight: 700; white-space: nowrap; }
       .file-readiness.unsupported { color: #876621; background: #f7edcf; }
@@ -337,6 +348,7 @@
           <button data-page="attendance"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19.5h16M6.5 16V10m5.5 6V5m5.5 11v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Attendance</button>
           <button data-page="policies"><svg viewBox="0 0 24 24" fill="none"><path d="M6 3.5h8l4 4v13H6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 3.5v5h5M9 13h6m-6 3h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Policy files</button>
           <button data-page="regularization" hidden><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 6h14v14H5zM8 4v4m8-4v4M5 10h14m-10 5 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Regularization</button>
+          <button id="hr-contacts-admin-link" data-page="hr-contacts" hidden><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="9" r="2" stroke="currentColor" stroke-width="1.7"/><path d="M9 15c0-1.5 1.3-2.5 3-2.5s3 1 3 2.5M3 8h2m-2 8h2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Manage HR contacts</button>
         </nav>
         <div class="sidebar-bottom">
           <div class="help-card"><strong>Need a hand?</strong><p>Your HR assistant can help with policies, leave, and more.</p><button class="text-button" data-go="assistant">Ask the assistant →</button></div>
@@ -1100,9 +1112,140 @@
             <form class="chat-form" id="chat-form"><input id="chat-input" autocomplete="off" placeholder="Ask your HR assistant…" aria-label="Message"><button class="send-button" id="send-button" aria-label="Send message"><svg viewBox="0 0 24 24" fill="none"><path d="m4 4 16 8-16 8 3-8-3-8Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M7 12h13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></form></section>
             <aside class="card chat-aside"><h3>Try asking</h3><div class="prompt-list"><button type="button" class="prompt-item" data-prompt="How much casual leave do I have?">How much casual leave do I have?</button><button type="button" class="prompt-item" data-prompt="update my phone number">Update my phone number</button></div><div class="privacy-note">Your identity comes from the authenticated session. Sensitive profile updates pause for your approval before they are saved.</div></aside></div>`;
       }
+      const contactsAdmin = { file: null, preview: null, busy: false, message: "", current: null, currentLoading: false, currentError: "" };
+      function contactsTable(contacts, label) {
+        const rows = contacts.map((contact) =>
+          "<tr>" + ["category", "topic", "queue", "owner", "escalation"]
+            .map((key) => "<td>" + safe(contact[key] || "—") + "</td>").join("") + "</tr>"
+        ).join("");
+        return `<div class="contacts-table" tabindex="0" role="region" aria-label="${label}">
+          <table class="data-table">
+            <thead><tr><th>Category</th><th>Subcategory</th><th>Queue</th><th>Point of contact</th><th>Escalation</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
+      }
+      function renderContactsAdmin() {
+        const { file, preview, busy, message, current, currentLoading, currentError } = contactsAdmin;
+        return pageHeading("Administration", "Manage HR contacts", "Preview and publish an updated contact directory.") + `
+          <section class="card">
+            ${cardHead("Upload workbook")}
+            <form id="contacts-upload" class="contacts-upload">
+              <label class="contacts-picker">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <strong>${safe(file?.name || "Choose an Excel workbook")}</strong>
+                <span>.xlsx, up to 5 MB</span>
+                <input id="contacts-file" type="file" accept=".xlsx" aria-label="Choose an HR contacts workbook" ${busy ? "disabled" : ""}>
+              </label>
+              <div class="contacts-actions">
+                <button class="action-button" type="submit" ${!file || busy ? "disabled" : ""}>Preview workbook</button>
+                <strong class="subhead" role="status">${safe(message)}</strong>
+              </div>
+            </form>
+          </section>${preview ? `
+          <section class="card contacts-review">
+            ${cardHead("Review contacts", preview.contacts.length + " contacts will become active when you confirm.")}
+            ${contactsTable(preview.contacts, "Contact preview")}
+            <div class="contacts-actions">
+              <button id="contacts-confirm" class="action-button" type="button" ${busy ? "disabled" : ""}>Confirm and replace workbook</button>
+              <button id="contacts-discard" class="action-button secondary" type="button" ${busy ? "disabled" : ""}>Discard preview</button>
+            </div>
+          </section>` : ""}
+          <section class="card contacts-review">
+            ${cardHead("Current contacts", "", `<button id="contacts-current" class="action-button secondary" type="button" aria-expanded="${current !== null}" ${currentLoading || busy ? "disabled" : ""}>${current !== null ? "Hide current contacts" : "View current contacts"}</button>`)}
+            ${currentLoading || currentError ? `<p class="subhead" role="status">${safe(currentLoading ? "Loading current contacts…" : currentError)}</p>` : ""}
+            ${current === null ? "" : current.length
+              ? contactsTable(current, "Current contacts")
+              : '<p class="subhead">No active contacts are available.</p>'}
+          </section>`;
+      }
+      function bindContactsAdmin(content) {
+        const form = content.querySelector("#contacts-upload");
+        if (!form) return;
+        content.querySelector("#contacts-current").addEventListener("click", toggleCurrentContacts);
+        form.querySelector("#contacts-file").addEventListener("change", (event) => {
+          const file = event.target.files[0];
+          if (!file) return;
+          const valid = file.name.toLowerCase().endsWith(".xlsx") && file.size <= 5 * 1024 * 1024;
+          Object.assign(contactsAdmin, {
+            file: valid ? file : null, preview: null,
+            message: valid ? "" : "Choose an .xlsx workbook up to 5 MB."
+          });
+          renderPage();
+          document.getElementById("contacts-file")?.focus();
+        });
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          if (contactsAdmin.file && !contactsAdmin.busy) updateContactsWorkbook(false);
+        });
+        content.querySelector("#contacts-confirm")?.addEventListener("click", () => {
+          if (contactsAdmin.preview && !contactsAdmin.busy) updateContactsWorkbook(true);
+        });
+        content.querySelector("#contacts-discard")?.addEventListener("click", () => {
+          Object.assign(contactsAdmin, { preview: null, message: "Preview discarded." });
+          renderPage();
+        });
+      }
+      async function toggleCurrentContacts() {
+        if (contactsAdmin.current !== null) {
+          contactsAdmin.current = null;
+        } else {
+          contactsAdmin.currentLoading = true;
+          contactsAdmin.currentError = "";
+          renderPage();
+          try {
+            const result = await api("/admin/hr-contacts/current");
+            contactsAdmin.current = result.contacts;
+          } catch (error) {
+            contactsAdmin.currentError = error.message;
+          } finally {
+            contactsAdmin.currentLoading = false;
+          }
+        }
+        if (state.page === "hr-contacts") {
+          renderPage();
+          document.getElementById("contacts-current")?.focus();
+        }
+      }
+      async function updateContactsWorkbook(confirm) {
+        contactsAdmin.busy = true;
+        contactsAdmin.message = confirm ? "Replacing workbook…" : "Uploading and validating workbook…";
+        if (!confirm) contactsAdmin.preview = null;
+        renderPage();
+        try {
+          if (confirm) {
+            const result = await api("/admin/hr-contacts/confirm", {
+              method: "POST",
+              body: JSON.stringify({ preview_id: contactsAdmin.preview.preview_id, confirmed: true })
+            });
+            if (contactsAdmin.current !== null) {
+              contactsAdmin.current = contactsAdmin.preview.contacts;
+            }
+            Object.assign(contactsAdmin, {
+              file: null, preview: null, message: result.contacts + " contacts are now active."
+            });
+          } else {
+            contactsAdmin.preview = await api("/admin/hr-contacts/preview", {
+              method: "POST",
+              headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+              body: contactsAdmin.file
+            });
+            contactsAdmin.message = "Upload complete. Review the preview and confirm to make it live.";
+          }
+        } catch (error) {
+          contactsAdmin.message = error.message;
+          if (error.status === 409) contactsAdmin.preview = null;
+        } finally {
+          contactsAdmin.busy = false;
+          if (state.page === "hr-contacts") {
+            renderPage();
+            document.getElementById(contactsAdmin.preview ? "contacts-confirm" : "contacts-file")?.focus();
+          }
+        }
+      }
       function renderPage() {
         const content = document.getElementById("content");
-        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance, policies: renderPolicyDocuments, regularization: renderRegularization };
+        const renderers = { overview: renderOverview, assistant: renderChat, profile: renderProfile, leave: renderLeave, attendance: renderAttendance, policies: renderPolicyDocuments, regularization: renderRegularization, "hr-contacts": renderContactsAdmin };
         const balanceError = state.balanceError
           ? `<article class="card" role="alert"><p class="subhead">Leave balances couldn't be loaded: ${safe(state.balanceError)}</p><button class="assistant-link" data-retry-balances>Retry leave balances</button></article>`
           : "";
@@ -1114,6 +1257,7 @@
           ? `<article class="card" role="alert"><p class="subhead">Some attendance data couldn't be loaded: ${safe(attendanceErrors.join("; "))}</p><button class="assistant-link" data-retry-attendance>Retry attendance</button></article>`
           : "";
         content.innerHTML = `${balanceError}${attendanceError}${(renderers[state.page] || renderOverview)()}`;
+        bindContactsAdmin(content);
         content.querySelector("[data-retry-balances]")?.addEventListener("click", retryBalances);
         content.querySelector("[data-retry-attendance]")?.addEventListener("click", retryAttendance);
         content.querySelector("#refresh-policy-files")?.addEventListener("click", loadPolicyDocuments);
@@ -1257,6 +1401,14 @@
             return;
           }
           state.authRequired = auth.login_required;
+          const adminLink = document.getElementById("hr-contacts-admin-link");
+          adminLink.hidden = true;
+          if (auth.authenticated && auth.login_required) {
+            api("/admin/hr-contacts/access").then(() => {
+              adminLink.hidden = false;
+              if (location.hash === "#hr-contacts") changePage("hr-contacts");
+            }).catch(() => {});
+          }
           document.querySelector('[data-page="regularization"]').hidden = !state.authRequired;
           const balancesPromise = api("/leave/balances").then(
             (balances) => ({ balances, error: null }),

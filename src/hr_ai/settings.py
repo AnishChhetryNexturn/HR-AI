@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     database: dict[str, str] = Field(default_factory=dict)
     conversation_history_limit: int = Field(default=8, ge=0)
     config_dir: str = "config"
+    hr_contacts_workbook: str = "data/hr-contacts.xlsx"
+    hr_contacts_admin_employee_ids: str = ""
     regularization_status_diagnostics: bool = False
     regularization_approval_form_link_name: str = ""
 

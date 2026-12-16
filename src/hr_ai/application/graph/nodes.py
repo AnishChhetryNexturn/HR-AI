@@ -3,6 +3,7 @@ from typing import Any
 
 from hr_ai.application.graph.router import route_intent
 from hr_ai.application.graph.state import GraphState
+from hr_ai.application.hr_contacts import contact_reply
 from hr_ai.application.registry import FeatureRegistry, feature_package_path
 from hr_ai.application.runtime import RuntimeServices
 
@@ -83,6 +84,19 @@ def out_of_scope(state: GraphState, services: RuntimeServices) -> dict[str, str]
     response = state.get("response", "").strip()
     if response:
         return {"response": response}
+    operation = state.get("structured_operation", {})
+    if operation.get("operation") == "hr.contact":
+        if operation.get("needs_clarification"):
+            return {"response": "Which HR topic do you need a contact for?"}
+        contact = contact_reply(services, operation)
+        if contact:
+            prefix = (
+                "I don't support that request through chat.\n\n"
+                if operation.get("referral")
+                else ""
+            )
+            return {"response": prefix + contact}
+        return {"response": "I couldn't find a contact for that topic. Please contact HR."}
     return {
         "response": "I don't support that request through chat. Please contact HR for further "
         "clarification. Ask what I can do to see supported HR topics."
