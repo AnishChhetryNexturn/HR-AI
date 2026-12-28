@@ -1,5 +1,5 @@
 import re
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from langgraph.types import interrupt
@@ -34,6 +34,7 @@ from hr_ai.application.runtime import RuntimeServices
 from hr_ai.domain.entities.regularization import (
     AttendanceCorrection,
     MissingPunch,
+    RegularizationRange,
 )
 from hr_ai.domain.errors import ConflictError, NotFoundError
 from hr_ai.domain.ports.attendance_repo import (
@@ -71,7 +72,30 @@ def build_graph(services: RuntimeServices) -> Any:
         )
         if operation == "regularization.from_absences" and not absent_dates:
             return {"response": "Ask me to check your absences first so I can prefill those dates."}
-        if absent_dates:
+        pending = state.get("pending_regularization", {})
+        requested_dates = decision.get("dates", [])
+        if not requested_dates and not pending and not absent_dates:
+            parsed, invalid = parse_leave_date_mentions(message, services)
+            if len(parsed) == 2 and re.search(
+                r"\b(?:to|through|until)\s+(?:\d{1,2}\s+[a-z]{3}|"
+                r"\d{4}-\d{2}-\d{2}|[a-z]{3,9}\s+\d{1,2}\b)",
+                message,
+                re.I,
+            ):
+                start, end = min(parsed), max(parsed)
+                if (end - start).days >= 31:
+                    return {"response": "Choose a regularization period of up to 31 days."}
+                parsed = [
+                    start + timedelta(days=offset) for offset in range((end - start).days + 1)
+                ]
+            if not invalid:
+                requested_dates = [day.isoformat() for day in parsed]
+        saved_dates = pending.get("batch_dates")
+        batch_dates = absent_dates or (saved_dates.split(",") if saved_dates else requested_dates)
+        batch_dates = sorted(set(batch_dates))
+        if len(batch_dates) > 1:
+            outcome = _collect_batch(state, services, batch_dates)
+        elif absent_dates:
             first, last = (date.fromisoformat(day) for day in (absent_dates[0], absent_dates[-1]))
             if (last - first).days >= 31:
                 return {"response": "Ask me to check up to 31 days at a time for regularization."}
@@ -92,7 +116,31 @@ def build_graph(services: RuntimeServices) -> Any:
         cleared: dict[str, Any] = {"pending_action": "", "pending_regularization": {}}
         draft = outcome.get("draft", {})
         preview = None
-        if draft.get("missing_time"):
+        batch_draft = outcome.get("batch_draft")
+        batch_preview = None
+        if batch_draft:
+            window = RegularizationRange(
+                period="Custom", start_date=batch_dates[0], end_date=batch_dates[-1]
+            )
+            try:
+                punches = [
+                    MissingPunch.model_validate({**batch_draft, "worked_date": day})
+                    for day in batch_dates
+                ]
+                batch_preview = prepare_range(
+                    repository,
+                    state["employee_id"],
+                    window,
+                    punches,
+                    current_attendance_time(services),
+                )
+            except (ConflictError, ValueError) as exc:
+                return {**cleared, "response": str(exc)}
+            outcome = {
+                "kind": "regularization_preview_confirmation",
+                "expected": [item.model_dump(mode="json") for item in batch_preview],
+            }
+        elif draft.get("missing_time"):
             try:
                 chat_punch = MissingPunch.model_validate(draft)
                 preview = prepare_correction(
@@ -121,23 +169,30 @@ def build_graph(services: RuntimeServices) -> Any:
         employee_id = state["employee_id"]
         try:
             now = current_attendance_time(services)
-            if preview is not None:
+            if batch_preview is not None:
+                current = batch_preview
+                if payload.get("expected") != [item.model_dump(mode="json") for item in current]:
+                    raise ConflictError("Attendance changed. Review and confirm a fresh preview.")
+                expected = current
+            elif preview is not None:
                 current = [preview]
                 expected = [AttendanceCorrection.model_validate(payload.get("expected"))]
                 window = None
             elif "window" in payload:
                 batch = RegularizationRangeConfirmation.model_validate(payload)
-                if absent_dates and any(
-                    punch.worked_date.isoformat() not in absent_dates for punch in batch.punches
+                allowed_dates = batch_dates if len(batch_dates) > 1 else absent_dates
+                if allowed_dates and any(
+                    punch.worked_date.isoformat() not in allowed_dates for punch in batch.punches
                 ):
-                    raise ConflictError("Choose only dates from the absence results.")
+                    raise ConflictError("Choose only the dates in your request.")
                 current = prepare_range(repository, employee_id, batch.window, batch.punches, now)
                 expected = batch.expected
                 window = batch.window
             else:
                 single = RegularizationConfirmation.model_validate(payload)
-                if absent_dates and single.punch.worked_date.isoformat() not in absent_dates:
-                    raise ConflictError("Choose only dates from the absence results.")
+                allowed_dates = batch_dates if len(batch_dates) > 1 else absent_dates
+                if allowed_dates and single.punch.worked_date.isoformat() not in allowed_dates:
+                    raise ConflictError("Choose only the dates in your request.")
                 current = [prepare_correction(repository, employee_id, single.punch, now)]
                 expected = [single.expected]
                 window = None
@@ -167,6 +222,77 @@ def build_graph(services: RuntimeServices) -> Any:
         }
 
     return build_feature_subgraph(execute)
+
+
+def _collect_batch(
+    state: GraphState, services: RuntimeServices, dates: list[str]
+) -> dict[str, Any]:
+    today = current_attendance_time(services).date()
+    start, end = date.fromisoformat(dates[0]), date.fromisoformat(dates[-1])
+    cleared = {"pending_action": "", "pending_regularization": {}}
+    if end > today or (end - start).days >= 31:
+        return {**cleared, "response": "Choose today or past worked dates within a 31-day period."}
+    message = state["message"].strip().casefold().rstrip(".!?")
+    if message in {"cancel", "never mind"}:
+        return {**cleared, "response": "I cleared your regularization draft."}
+    decision = state.get("structured_operation", {})
+    details = {**state.get("pending_regularization", {}), "batch_dates": ",".join(dates)}
+    same_times = decision.get("same_times")
+    if same_times is False or message in {"no", "different", "different times"}:
+        return {
+            "kind": "regularization_confirmation",
+            "absent_dates": dates,
+            "intro": "Enter the actual check-in and check-out times for each worked date.",
+        }
+    shared = same_times is True or message in {"yes", "same", "same times"}
+    if shared:
+        details["batch_shared"] = "yes"
+    if details.get("batch_shared") == "yes":
+        supplied = collect_details(message, {}, today)
+        labelled = collect_single_day_punches(message, {}, today) or {}
+        if supplied.get("reason"):
+            details["reason"] = supplied["reason"]
+        if labelled.get("time"):
+            details["missing_time"] = labelled["time"]
+        if labelled.get("check_out_time"):
+            details["check_out_time"] = labelled["check_out_time"]
+        if supplied.get("time") and not labelled:
+            remaining = [key for key in ("missing_time", "check_out_time") if not details.get(key)]
+            if len(remaining) == 1:
+                details[remaining[0]] = supplied["time"]
+        for key in ("missing_time", "check_out_time", "reason"):
+            if decision.get(key):
+                details[key] = decision[key]
+        if all(details.get(key) for key in ("missing_time", "check_out_time", "reason")):
+            return {
+                "kind": "regularization_confirmation",
+                "batch_draft": {
+                    key: details[key] for key in ("missing_time", "check_out_time", "reason")
+                },
+            }
+        awaiting = "batch_punch_details"
+        missing = [
+            label
+            for key, label in (
+                ("missing_time", "check-in time"),
+                ("check_out_time", "check-out time"),
+                ("reason", "reason (forgot to check in or forgot to check out)"),
+            )
+            if not details.get(key)
+        ]
+        question = "For all selected dates, what was the " + " and ".join(missing) + "?"
+    else:
+        awaiting = "batch_times_mode"
+        question = (
+            f"Did all **{len(dates)}** selected dates (**{start:%d %b}–{end:%d %b %Y}**) "
+            "have the same check-in and check-out times?"
+        )
+    return {
+        "response": question,
+        "awaiting_detail": awaiting,
+        "pending_action": "attendance_regularization",
+        "pending_regularization": details,
+    }
 
 
 def _collect_or_open_form(state: GraphState, services: RuntimeServices) -> dict[str, Any]:

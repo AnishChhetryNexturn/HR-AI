@@ -342,7 +342,11 @@ def route_intent(
     if (
         pending == "attendance_regularization"
         and pending in allowed_intents
-        and (matches_expected_reply(message, awaiting) or normalized in {"cancel", "never mind"})
+        and (
+            awaiting in {"batch_times_mode", "batch_punch_details"}
+            or matches_expected_reply(message, awaiting)
+            or normalized in {"cancel", "never mind"}
+        )
     ):
         return {"intent": pending}
     if pending == "leave_request" and pending in allowed_intents:
