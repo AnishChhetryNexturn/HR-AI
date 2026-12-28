@@ -62,6 +62,8 @@ class RegularizationApplication(Operation):
     reason: RegularizationReason | None = None
     missing_time: time | None = None
     check_out_time: time | None = None
+    dates: list[date] = Field(default_factory=list, max_length=31)
+    same_times: bool | None = None
 
 
 class RequestStatus(Operation):
@@ -231,6 +233,13 @@ def interpret_request(
         "reply to a draft and false when starting a new application. Preserve other draft fields. "
         "For a pending cancellation use leave.cancel when the message selects a reference or date. "
         "Use regularization.from_absences when asked to apply for dates from an absence lookup. "
+        "For a multi-day regularization application, use regularization.apply and put every "
+        "requested date in dates, expanding inclusive ranges. Never assume shared times. "
+        "For a pending multi-day draft, use regularization.apply and interpret whether the "
+        "employee wants the same times or individual entries as same_times. Collect the shared "
+        "check-in as missing_time, check-out as check_out_time, and the reason. "
+        "An explicit pair for all dates implies same_times=true. Return only new details "
+        "on follow-up, without inventing dates, times, or a reason. "
         "Use holidays.list for public or optional holiday dates and optional holiday balances. "
         "Use policy.answer for questions about the organization's HR policies, including "
         "certification and bereavement policies. The application checks file availability. "

@@ -1645,13 +1645,11 @@
           message.textContent = `Please confirm this profile update:\n${changes}`;
           approvalText = "Confirm update";
         } else if (interrupt.kind === "regularization_preview_confirmation") {
-          const { worked_date, check_in, check_out, reason } = interrupt.expected;
-          message.textContent = `Review your attendance correction
-
-Date: ${worked_date}
-Check-in: ${check_in.slice(0, 5)}
-Check-out: ${check_out.slice(0, 5)}
-Reason: ${reason}`;
+          const corrections = Array.isArray(interrupt.expected) ? interrupt.expected : [interrupt.expected];
+          const summary = corrections.map(({ worked_date, check_in, check_out, reason }) =>
+            `${worked_date} · ${check_in.slice(0, 5)}–${check_out.slice(0, 5)} · ${reason}`
+          ).join("\n");
+          message.textContent = `Review your attendance ${corrections.length === 1 ? "correction" : "corrections"}\n\n${summary}`;
           approvalText = "Confirm and submit";
           resumePayload = { approved: true, confirmed: true, expected: interrupt.expected };
         } else if (interrupt.kind === "leave_cancel_confirmation") {
