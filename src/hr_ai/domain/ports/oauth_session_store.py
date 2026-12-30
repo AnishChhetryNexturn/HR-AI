@@ -29,6 +29,8 @@ class OAuthSessionStore(Protocol):
 
     def delete_employee_sessions(self, session_id: str, now: float) -> bool: ...
 
+    def revoke_expired(self, now: float, revoke: Callable[[OAuthTokens], bool]) -> None: ...
+
     def tokens(
         self,
         employee_id: str,

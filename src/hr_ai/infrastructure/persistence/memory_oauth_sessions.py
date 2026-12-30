@@ -19,7 +19,6 @@ class MemoryOAuthSessionStore:
         now: float,
     ) -> None:
         with self._lock:
-            self._sessions = {key: value for key, value in self._sessions.items() if value[1] > now}
             self._sessions[session_id] = (employee_id, expires_at, tokens)
 
     def resolve(self, session_id: str, now: float) -> str | None:
@@ -28,23 +27,32 @@ class MemoryOAuthSessionStore:
             if session is None:
                 return None
             if session[1] <= now:
-                self.delete(session_id)
                 return None
             return session[0]
 
     def delete(self, session_id: str) -> None:
         with self._lock:
-            self._sessions.pop(session_id, None)
+            session = self._sessions.get(session_id)
+            if session is not None:
+                self._sessions[session_id] = (session[0], 0, session[2])
 
     def delete_employee_sessions(self, session_id: str, now: float) -> bool:
         with self._lock:
             employee_id = self.resolve(session_id, now)
             if employee_id is None:
                 return False
-            self._sessions = {
-                key: value for key, value in self._sessions.items() if value[0] != employee_id
-            }
+            for key, value in self._sessions.items():
+                if value[0] == employee_id:
+                    self.delete(key)
             return True
+
+    def revoke_expired(self, now: float, revoke: Callable[[OAuthTokens], bool]) -> None:
+        with self._lock:
+            expired = [(key, row[2]) for key, row in self._sessions.items() if row[1] <= now]
+        for key, tokens in expired:
+            if revoke(tokens):
+                with self._lock:
+                    self._sessions.pop(key, None)
 
     def tokens(
         self,

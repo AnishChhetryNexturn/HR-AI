@@ -63,6 +63,11 @@ def chat(
     container = get_container(request)
     with timed_stage("chat.authentication"):
         employee_id = authenticate_employee(container, credentials, request)
+    return run_chat(body, request, employee_id)
+
+
+def run_chat(body: ChatRequest, request: Request, employee_id: str) -> ChatResponse:
+    container = get_container(request)
     graph = request.app.state.graph
     config = {"configurable": {"thread_id": body.thread_id}}
     with timed_stage("chat.checkpoint.read_before"):

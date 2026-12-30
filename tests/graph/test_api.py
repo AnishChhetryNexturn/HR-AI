@@ -120,7 +120,9 @@ def test_chat_endpoint_and_interrupt_resume(zoho_policy_catalog) -> None:
         json={"thread_id": "api-profile-test", "resume_payload": {"approved": True}},
     )
     assert resumed.status_code == 200
-    assert "Profile updated" in resumed.json()["response"]
+    assert "Personal mobile number updated" in resumed.json()["response"]
+    assert "**Previous**" in resumed.json()["response"]
+    assert "**Updated**" in resumed.json()["response"]
     assert container.employee_repo.get_employee("E1001").attributes["phone"] == "+1-202-555-0155"
 
 
@@ -333,7 +335,7 @@ def test_demo_hr_read_apis() -> None:
 
     webapp = client.get("/")
     assert webapp.status_code == 200
-    assert "People Desk" in webapp.text
+    assert "<title>NexHR</title>" in webapp.text
     assert client.get("/ready").json() == {"status": "ready"}
 
     profile = client.get("/me")
@@ -944,7 +946,10 @@ def test_verified_zoho_profile_fields_can_be_previewed() -> None:
             ).json()
             assert reply["interrupts"][0]["changes"] == {key: value}
             result = client.post("/chat", json={**thread, "resume_payload": {"approved": True}})
-            assert "Profile updated" in result.json()["response"]
+            assert result.status_code == 200
+            assert "updated**" in result.json()["response"]
+            assert "**Previous**" in result.json()["response"]
+            assert value in result.json()["response"]
             assert container.employee_repo.get_employee("E1001").attributes[key] == value
         profile = client.get("/me").json()
         assert profile["attributes"]["personal_email"] == "name@example.test"
@@ -1194,6 +1199,9 @@ def test_chat_routes_absence_lookup_and_offers_only_absent_dates_for_regularizat
         assert len(model.calls) == 5
         model.scripted["router"] = '{"operation":"regularization.from_absences"}'
         result = client.post("/chat", json={**thread, "message": "Apply for regularization"}).json()
+        assert "same check-in and check-out times" in result["response"]
+        assert not result["interrupts"]
+        result = client.post("/chat", json={**thread, "message": "Different times"}).json()
         assert result["interrupts"][0]["absent_dates"] == ["2025-01-06", "2025-01-09"]
     repository.get_absent_dates.assert_called_with("E1001", date(2025, 1, 6), date(2025, 1, 12))
     repository.submit_regularization.assert_not_called()

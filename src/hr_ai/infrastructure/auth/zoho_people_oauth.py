@@ -1,6 +1,7 @@
 """Zoho Accounts OAuth login and per-employee token management."""
 
 import json
+import logging
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -15,6 +16,8 @@ import httpx
 from hr_ai.domain.ports.oauth_session_store import OAuthSessionStore, OAuthTokens
 from hr_ai.infrastructure.observability.timing import timed_stage
 from hr_ai.infrastructure.persistence.memory_oauth_sessions import MemoryOAuthSessionStore
+
+logger = logging.getLogger(__name__)
 
 _request_tokens: ContextVar[dict[tuple[object, str], OAuthTokens] | None] = ContextVar(
     "zoho_request_tokens", default=None
@@ -75,24 +78,32 @@ class ZohoPeopleOAuthAuthenticator:
         }
         state = token_urlsafe(32)
         self._states[state] = now + self._oauth_state_ttl_seconds
+        return self.authorization_url(state, self._redirect_uri), state
+
+    def authorization_url(self, state: str, redirect_uri: str) -> str:
         query = urlencode(
             {
                 "client_id": self._client_id,
                 "response_type": "code",
-                "redirect_uri": self._redirect_uri,
+                "redirect_uri": redirect_uri,
                 "scope": self._scopes,
                 "access_type": "offline",
                 "prompt": "consent",
                 "state": state,
             }
         )
-        return f"{self._accounts_url}/oauth/v2/auth?{query}", state
+        return f"{self._accounts_url}/oauth/v2/auth?{query}"
 
     def complete_login(self, code: str, state: str) -> str:
         """Exchange a Zoho authorization code and create an opaque app session."""
         expires_at = self._states.pop(state, None)
         if expires_at is None or expires_at < time.monotonic():
             raise PermissionError("Zoho login state is invalid or expired")
+        return self.complete_verified_login(code, self._redirect_uri)
+
+    def complete_verified_login(
+        self, code: str, redirect_uri: str, *, expected_employee: str | None = None
+    ) -> str:
         if not code:
             raise PermissionError("Zoho authorization code is required")
 
@@ -102,7 +113,7 @@ class ZohoPeopleOAuthAuthenticator:
                 "grant_type": "authorization_code",
                 "client_id": self._client_id,
                 "client_secret": self._client_secret,
-                "redirect_uri": self._redirect_uri,
+                "redirect_uri": redirect_uri,
                 "code": code,
             },
         )
@@ -127,6 +138,11 @@ class ZohoPeopleOAuthAuthenticator:
             raise PermissionError("Zoho Accounts did not provide an email address")
 
         record_id, employee_id = self._find_employee(email.strip(), access_token)
+        if expected_employee is not None and employee_id != expected_employee:
+            self._revoke_refresh_token(
+                OAuthTokens(email.strip(), record_id, access_token, refresh_token, 0)
+            )
+            raise PermissionError("Sign in with the Zoho account linked to Salesforce.")
         session_id = token_urlsafe(32)
         now = epoch_time()
         self._session_store.create(
@@ -162,6 +178,28 @@ class ZohoPeopleOAuthAuthenticator:
     def logout_everywhere(self, session_id: str) -> None:
         if not self._session_store.delete_employee_sessions(session_id, epoch_time()):
             raise PermissionError("Zoho session is invalid or expired")
+
+    def revoke_expired_sessions(self) -> None:
+        self._session_store.revoke_expired(epoch_time(), self._revoke_refresh_token)
+
+    def _revoke_refresh_token(self, tokens: OAuthTokens) -> bool:
+        try:
+            response = self._client.post(
+                f"{self._accounts_url}/oauth/v2/token/revoke",
+                data={"token": tokens.refresh_token},
+                timeout=5.0,
+            )
+            # This endpoint returns 400 for an invalid or already revoked token.
+            if response.status_code == 400:
+                return True
+            if response.status_code == 200:
+                payload = response.json()
+                if isinstance(payload, dict) and payload.get("status") == "success":
+                    return True
+            logger.warning("Zoho token revocation returned HTTP %s", response.status_code)
+        except (httpx.HTTPError, ValueError):
+            logger.warning("Zoho token revocation could not be completed")
+        return False
 
     def get_access_token(self, employee_id: str) -> str:
         """Return a live Zoho access token, refreshing it when close to expiry."""

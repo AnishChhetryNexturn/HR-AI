@@ -15,17 +15,28 @@ models:
   router:
     ollama: ${HR_AI_ROUTER_MODEL:-gemma3:1b}
     gemini: ${HR_AI_ROUTER_GEMINI_MODEL:-gemini-3.5-flash-lite}
+    openai: ${HR_AI_ROUTER_OPENAI_MODEL:-gpt-5.4-mini}
+    anthropic: ${HR_AI_ROUTER_ANTHROPIC_MODEL:-claude-haiku-4-5}
   answer:
     ollama: ${HR_AI_ANSWER_MODEL:-gemma3:1b}
     gemini: ${HR_AI_ANSWER_GEMINI_MODEL:-gemini-3.5-flash-lite}
+    openai: ${HR_AI_ANSWER_OPENAI_MODEL:-gpt-5.4-mini}
+    anthropic: ${HR_AI_ANSWER_ANTHROPIC_MODEL:-claude-haiku-4-5}
   verifier:
     ollama: ${HR_AI_VERIFIER_MODEL:-gemma3:1b}
     gemini: ${HR_AI_VERIFIER_GEMINI_MODEL:-gemini-3.5-flash-lite}
+    openai: ${HR_AI_VERIFIER_OPENAI_MODEL:-gpt-5.4-mini}
+    anthropic: ${HR_AI_VERIFIER_ANTHROPIC_MODEL:-claude-haiku-4-5}
 llm:
   ollama_base_url: ${HR_AI_OLLAMA_BASE_URL:-http://localhost:11434}
 gemini:
   api_key: ${HR_AI_GEMINI_API_KEY:-}
+openai:
+  api_key: ${HR_AI_OPENAI_API_KEY:-}
+anthropic:
+  api_key: ${HR_AI_ANTHROPIC_API_KEY:-}
 zoho:
+  salesforce_api_key: ${HR_AI_SALESFORCE_API_KEY:-}
   accounts_url: ${HR_AI_ZOHO_ACCOUNTS_URL:-https://accounts.zoho.in}
   people_url: ${HR_AI_ZOHO_PEOPLE_URL:-https://people.zoho.in}
   redirect_uri: ${HR_AI_ZOHO_REDIRECT_URI:-http://localhost:8000/auth/zoho/callback}

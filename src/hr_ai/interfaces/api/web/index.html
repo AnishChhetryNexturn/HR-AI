@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f5f7f5">
-    <title>People Desk | HR-AI</title>
+    <title>NexHR</title>
     <style>
       :root {
         color-scheme: light;
@@ -428,7 +428,7 @@
           <div class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 20 8v8l-8 4.5L4 16V8l8-4.5Z" stroke="currentColor" stroke-width="1.7"/><path d="M8.2 12.2 10.7 14.5l5.2-5.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </div>
-          <div><div class="brand-name">People Desk</div><div class="brand-caption">Your HR, in one place</div></div>
+          <div><div class="brand-name">NexHR</div><div class="brand-caption">Your HR, in one place</div></div>
         </div>
         <div class="nav-label">Workspace</div>
         <nav class="nav" aria-label="Main navigation">
@@ -1204,7 +1204,7 @@
           ? chatHistory.map((item) => `<div class="message ${item.role === "user" ? "user" : "assistant"}">${item.role === "assistant" ? formatAssistantMessage(item.text, item.citations) : safe(item.text)}</div>`).join("")
           : `<div class="message assistant" data-chat-welcome role="status"${state.chatWelcome ? "" : ' aria-label="Loading welcome message"'}>${state.chatWelcome ? formatChatWelcome(state.chatWelcome) : thinkingMarkup}</div>`;
         return `${pageHeading("Here to help", "AI Assistant", "Ask a question in plain language. Profile changes will always ask for your confirmation first.")}
-          <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">People Assistant</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> ${state.authRequired ? "Connected · Zoho People" : "Available · Demo mode"}</div></div>
+          <div class="chat-layout"><section class="card chat-panel"><div class="chat-top"><div class="assistant-orb">${icons.sparkle}</div><div><div class="chat-top-title">NexHR</div><div class="chat-top-sub"><span class="online-dot" style="display:inline-block;vertical-align:middle;margin-right:4px"></span> ${state.authRequired ? "Connected · Zoho People" : "Available · Demo mode"}</div></div>
             <button class="logout-button chat-restart" id="restart-chat" type="button"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Restart chat</button></div>
             <div class="chat-log" id="chat-log">${chatMessages}</div>
             <div class="chat-suggestions"><button type="button" class="suggestion" data-prompt="How much leave do I have?">My leave balance</button><button type="button" class="suggestion" data-prompt="Apply my leave">Apply for leave</button><button type="button" class="suggestion" data-prompt="Show my attendance status">Attendance status</button>${state.authRequired ? '<button type="button" class="suggestion" data-prompt="Apply for regularization">Regularization</button>' : ""}</div>

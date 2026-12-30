@@ -71,7 +71,6 @@ class PostgresOAuthSessionStore:
         now: float,
     ) -> None:
         with self._pool.connection() as conn:
-            conn.execute("DELETE FROM zoho_oauth_sessions WHERE expires_at <= %s", (now,))
             conn.execute(
                 """
                 INSERT INTO zoho_oauth_sessions
@@ -89,17 +88,12 @@ class PostgresOAuthSessionStore:
                 "WHERE session_hash = %s AND expires_at > %s",
                 (key, now),
             ).fetchone()
-            if row is None:
-                conn.execute(
-                    "DELETE FROM zoho_oauth_sessions WHERE session_hash = %s AND expires_at <= %s",
-                    (key, now),
-                )
             return str(row[0]) if row else None
 
     def delete(self, session_id: str) -> None:
         with self._pool.connection() as conn:
             conn.execute(
-                "DELETE FROM zoho_oauth_sessions WHERE session_hash = %s",
+                "UPDATE zoho_oauth_sessions SET expires_at = 0 WHERE session_hash = %s",
                 (_session_hash(session_id),),
             )
 
@@ -107,7 +101,7 @@ class PostgresOAuthSessionStore:
         with self._pool.connection() as conn:
             result = conn.execute(
                 """
-                DELETE FROM zoho_oauth_sessions
+                UPDATE zoho_oauth_sessions SET expires_at = 0
                 WHERE employee_id = (
                     SELECT employee_id FROM zoho_oauth_sessions
                     WHERE session_hash = %s AND expires_at > %s
@@ -116,6 +110,29 @@ class PostgresOAuthSessionStore:
                 (_session_hash(session_id), now),
             )
             return result.rowcount > 0
+
+    def revoke_expired(self, now: float, revoke: Callable[[OAuthTokens], bool]) -> None:
+        with self._pool.connection() as conn:
+            keys = conn.execute(
+                "SELECT session_hash FROM zoho_oauth_sessions WHERE expires_at <= %s", (now,)
+            ).fetchall()
+        for (key,) in keys:
+            with self._pool.connection() as conn:
+                row = conn.execute(
+                    "SELECT encrypted_tokens FROM zoho_oauth_sessions "
+                    "WHERE session_hash = %s AND expires_at <= %s FOR UPDATE SKIP LOCKED",
+                    (key, now),
+                ).fetchone()
+                if row is None:
+                    continue
+                try:
+                    tokens = OAuthTokens(**json.loads(self._cipher.decrypt(row[0])))
+                except (InvalidToken, ValueError, TypeError):
+                    continue
+                if revoke(tokens):
+                    conn.execute(
+                        "DELETE FROM zoho_oauth_sessions WHERE session_hash = %s", (key,)
+                    )
 
     def tokens(
         self,

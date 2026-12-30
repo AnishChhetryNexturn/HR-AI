@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import anyio
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -20,6 +21,7 @@ from hr_ai.interfaces.api.routes_health import router as health_router
 from hr_ai.interfaces.api.routes_hr import router as hr_router
 from hr_ai.interfaces.api.routes_hr_contacts_admin import build_hr_contacts_admin_router
 from hr_ai.interfaces.api.routes_policies import router as policies_router
+from hr_ai.interfaces.api.routes_salesforce_chat import router as salesforce_chat_router
 
 logger = logging.getLogger(__name__)
 
@@ -28,16 +30,32 @@ def create_app(container: RuntimeContainer | None = None) -> FastAPI:
     """Create the API and initialize the graph with configured adapters."""
     resolved = container or build_container()
 
+    async def revoke_expired_sessions(sweep: Callable[[], None]) -> None:
+        while True:
+            try:
+                await anyio.to_thread.run_sync(sweep)
+            except Exception:
+                logger.warning("Zoho session cleanup could not complete; it will retry")
+            await anyio.sleep(5)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         try:
-            yield
+            async with anyio.create_task_group() as tasks:
+                if resolved.revoke_expired_oauth_sessions is not None:
+                    tasks.start_soon(
+                        revoke_expired_sessions, resolved.revoke_expired_oauth_sessions
+                    )
+                try:
+                    yield
+                finally:
+                    tasks.cancel_scope.cancel()
         finally:
             if resolved.close_oauth_sessions is not None:
                 resolved.close_oauth_sessions()
 
     app = FastAPI(
-        title="HR-AI",
+        title="NexHR",
         version="0.1.0",
         description="Authenticated conversational HR assistant API",
         lifespan=lifespan,
@@ -63,6 +81,20 @@ def create_app(container: RuntimeContainer | None = None) -> FastAPI:
         exc: IntegrationError,
     ) -> JSONResponse:
         logger.warning("External service request failed: %s", exc)
+        if exc.provider_code in {"openai", "anthropic"}:
+            if exc.status_code == 404:
+                detail = (
+                    "The AI provider could not find the configured model. "
+                    "Contact your administrator."
+                )
+            elif exc.status_code == 429:
+                detail = (
+                    "The AI provider's usage limit or available credits may have been reached. "
+                    "Please contact your administrator."
+                )
+            else:
+                detail = "The AI assistant is temporarily unavailable. Please try again later."
+            return JSONResponse(status_code=502, content={"detail": detail})
         if exc.provider_code == "gemini":
             if exc.status_code in {401, 403}:
                 detail = (
@@ -118,6 +150,7 @@ def create_app(container: RuntimeContainer | None = None) -> FastAPI:
             allow_headers=["*"],
         )
     app.include_router(chat_router)
+    app.include_router(salesforce_chat_router)
     app.include_router(auth_router)
     app.include_router(hr_router)
     app.include_router(build_hr_contacts_admin_router())
