@@ -92,7 +92,9 @@ def route_intent(
         pending = ""
     normalized = _normalize(message)
     decision = None
-    uses_structured_router = services.settings.adapters.get("llm_provider") in {"gemini", "ollama"}
+    uses_structured_router = services.settings.adapters.get("llm_provider") in {
+        "gemini", "ollama", "openai", "anthropic"
+    }
     if (
         uses_structured_router
         and normalized not in {"cancel", "never mind"}

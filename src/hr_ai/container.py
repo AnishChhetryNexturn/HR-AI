@@ -35,11 +35,15 @@ from hr_ai.infrastructure.hrms.zoho_people.policy_documents import ZohoPolicyDoc
 from hr_ai.infrastructure.llm.factory import create_llm
 from hr_ai.infrastructure.llm.fake_llm import FakeLLM, parse_scripted_responses
 from hr_ai.infrastructure.llm.gemini_llm import GeminiLLM
+from hr_ai.infrastructure.llm.hosted_llm import AnthropicLLM, OpenAILLM
 from hr_ai.infrastructure.llm.ollama_llm import OllamaLLM
 from hr_ai.infrastructure.observability.logging import configure_logging
 from hr_ai.infrastructure.persistence.checkpointer import create_checkpointer
 from hr_ai.infrastructure.persistence.memory_auditor import MemoryAuditor
 from hr_ai.infrastructure.persistence.postgres_auditor import PostgresAuditor
+from hr_ai.infrastructure.persistence.postgres_employee_policy_store import (
+    create_postgres_employee_policy_store,
+)
 from hr_ai.infrastructure.persistence.postgres_oauth_sessions import PostgresOAuthSessionStore
 from hr_ai.infrastructure.persistence.sqlite_employee_policy_store import (
     SQLiteEmployeePolicyStore,
@@ -71,6 +75,7 @@ class RuntimeContainer:
     change_validator: ChangeValidator
     config_dir: Path
     close_oauth_sessions: Callable[[], None] | None = None
+    revoke_expired_oauth_sessions: Callable[[], None] | None = None
 
 
 def _adapter_name(settings: Settings, key: str) -> str:
@@ -229,6 +234,12 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
 
     llm_factories: dict[str, Any] = {
         "fake": FakeLLM,
+        "openai": lambda _scripted: OpenAILLM(
+            api_key=settings.openai.get("api_key", ""), models=models_for("openai")
+        ),
+        "anthropic": lambda _scripted: AnthropicLLM(
+            api_key=settings.anthropic.get("api_key", ""), models=models_for("anthropic")
+        ),
         "ollama": lambda _scripted: OllamaLLM(
             base_url=settings.llm.get("ollama_base_url", "http://localhost:11434"),
             models=models_for("ollama"),
@@ -283,7 +294,11 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
         )
     else:
         policy_document_source = MockPolicyDocumentSource()
-    employee_policy_store = SQLiteEmployeePolicyStore()
+    employee_policy_store: EmployeePolicyStore
+    if database_mode == "postgres":
+        employee_policy_store = create_postgres_employee_policy_store(settings)
+    else:
+        employee_policy_store = SQLiteEmployeePolicyStore()
     return RuntimeContainer(
         settings=settings,
         employee_repo=employee_repo,
@@ -303,6 +318,9 @@ def build_container(settings: Settings | None = None) -> RuntimeContainer:
         change_validator=ChangeValidator(field_policy),
         config_dir=config_dir,
         close_oauth_sessions=oauth_sessions.close if oauth_sessions is not None else None,
+        revoke_expired_oauth_sessions=(
+            zoho_auth.revoke_expired_sessions if zoho_auth is not None else None
+        ),
     )
 
 

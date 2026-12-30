@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from hr_ai.domain.ports.oauth_login import OAuthLogin
 from hr_ai.interfaces.api.deps import authenticate_employee, get_container
+from hr_ai.interfaces.api.routes_salesforce_chat import salesforce_zoho_callback
 from hr_ai.interfaces.api.schemas import AuthStatusResponse
 
 router = APIRouter(tags=["Authentication"])
@@ -80,10 +81,18 @@ def callback(
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
-) -> RedirectResponse:
+    start: str | None = None,
+) -> Response:
     """Validate OAuth state, complete Zoho login, and set an HttpOnly app cookie."""
     if error:
         raise HTTPException(status_code=401, detail="Zoho authorization was not completed")
+    salesforce_state = request.cookies.get("hr_ai_salesforce_state", "")
+    if start is not None or (
+        state
+        and salesforce_state
+        and secrets.compare_digest(state.encode(), salesforce_state.encode())
+    ):
+        return salesforce_zoho_callback(request, start=start, state=state, code=code)
     expected_state = request.cookies.get("hr_ai_oauth_state")
     if (
         not code

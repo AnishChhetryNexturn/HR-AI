@@ -16,7 +16,7 @@ def main() -> None:
     graph = build_main_graph(container)
     thread_id = str(uuid.uuid4())
     employee_id = container.auth.authenticate(None)
-    logger.info("Local HR-AI chat started. Enter /quit to exit.")
+    logger.info("Local NexHR chat started. Enter /quit to exit.")
     while True:
         message = input("You: ")
         if message.strip().lower() == "/quit":
@@ -35,7 +35,7 @@ def main() -> None:
                 Command(resume=answer.strip().lower() in {"y", "yes"}),
                 config,
             )
-        logger.info("HR-AI: %s", result.get("response", ""))
+        logger.info("NexHR: %s", result.get("response", ""))
 
 
 if __name__ == "__main__":

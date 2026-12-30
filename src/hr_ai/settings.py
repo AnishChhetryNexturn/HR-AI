@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     models: dict[str, dict[str, str]] = Field(default_factory=dict)
     llm: dict[str, str] = Field(default_factory=dict)
     gemini: dict[str, str] = Field(default_factory=dict, repr=False)
+    openai: dict[str, str] = Field(default_factory=dict, repr=False)
+    anthropic: dict[str, str] = Field(default_factory=dict, repr=False)
     embeddings: dict[str, Any] = Field(default_factory=dict)
     zoho: dict[str, Any] = Field(default_factory=dict, repr=False)
     retrieval: dict[str, float | int] = Field(default_factory=dict)

@@ -1,4 +1,4 @@
-# HR-AI
+# NexHR
 
 A loosely coupled, plugin-based conversational HR assistant scaffold. The local
 runtime uses seeded HRMS data, deterministic domain services, an in-memory policy
@@ -68,7 +68,7 @@ git config user.email "YOUR_GITHUB_NOREPLY_EMAIL"
 git status --short
 git add -A
 git diff --cached --check
-git commit -m "Initial HR-AI project scaffold"
+git commit -m "Initial NexHR project scaffold"
 git push -u origin main
 ```
 
